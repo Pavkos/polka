@@ -211,6 +211,12 @@ function Places.merge(last)
             end
         end
     end
+    if last.ybx_snapshot then
+        -- A revoked link or a conflict cancels an outstanding offer.
+        for id, r in pairs(remote) do
+            if type(r) == "table" and r.kind == "ybx" then remote[id] = nil; changed = true end
+        end
+    end
     if type(last.positions) == "table" then
         for _, p in ipairs(last.positions) do
             if type(p) == "table" and type(p.id) == "string" and tonumber(p.t) then
@@ -278,7 +284,7 @@ function Places.displaySnapshot()
                 local_t = math.max(local_t, modified)
             end
             -- Match the existing confirmation's conservative clock-skew margin.
-            if t <= local_t + 30 then return end
+            if t <= local_t + (r.kind == "ybx" and 0 or 30) then return end
             return { percent = percent, t = t, kind = r.kind, model = r.model }
         end)
         if safe then return result end
@@ -286,6 +292,7 @@ function Places.displaySnapshot()
 end
 
 function Places.displayLabel(remote)
+    if remote.kind == "ybx" then return "В Яндекс Книгах · " .. require("polka_ui").percent(remote.percent) end
     local name = require("polka_device").brandOf(remote.kind, remote.model)
     return "На " .. (name or "устройстве") .. " · " .. require("polka_ui").percent(remote.percent)
 end
@@ -356,7 +363,7 @@ function Places.offer(ui)
     local mine = tbl("mine")[id]
     local info = ui._polka_place or {}
     local local_t = math.max(mine and tonumber(mine.t) or 0, info.since or 0)
-    if r.t <= local_t + 30 then return end
+    if r.t <= local_t + (r.kind == "ybx" and 0 or 30) then return end
     local here = Places.here(ui)
     -- where that is in this book, as this Kindle lays it out
     local page = targetPage(ui, r)
@@ -369,7 +376,7 @@ function Places.offer(ui)
         flush()
     end
     Sheet:new{
-        title = "Продолжить с места на " .. readerName(r.kind, r.model) .. "?",
+        title = r.kind == "ybx" and "Продолжить с места в Яндекс Книгах?" or "Продолжить с места на " .. readerName(r.kind, r.model) .. "?",
         body = string.format("Там — %s, стр. %d. Здесь — %s.", pct(there), page, here and pct(here.percent) or "начало"),
         buttons = {
             { text = "Перейти", primary = true, callback = function()

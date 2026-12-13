@@ -832,6 +832,7 @@ function Sync.run(cfg)
         },
         settings = Sync.card(),
         light = cfg.light or nil,
+        ybx = true,
         no_cover = list(state:readSetting("no_cover") or {}),
         positions_since = tonumber(state:readSetting("positions_since")) or 0,
         positions = #places > 0 and list(places) or nil,
@@ -886,6 +887,15 @@ function Sync.run(cfg)
     if tonumber(hello.time) then
         if type(hello.positions) == "table" then
             state:saveSetting("positions_since", math.max(0, math.floor(hello.time) - 1))
+        end
+        if type(hello.ybx_positions) == "table" then
+            result.ybx_snapshot = true
+            for _, place in ipairs(remotePlaces(hello.ybx_positions)) do
+                if place.kind == "ybx" and place.percent and place.percent >= 0 and place.percent <= 1 then
+                    place.spine, place.frac, place.xp, place.cp = nil, nil, nil, nil
+                    received[#received + 1] = place
+                end
+            end
         end
         result.positions = received
         result.positions_time = math.floor(hello.time)

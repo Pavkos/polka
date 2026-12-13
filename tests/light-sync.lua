@@ -118,4 +118,19 @@ result = Sync.run(cfg)
 check(result.ok and #result.positions == 2 and state.positions_since == 699, 'complete pages retain the first response time')
 check(posted[2].payload.positions_after == 'more' and posted[2].payload.positions_since == 499, 'page uses original cutoff')
 
+state.stats_from, state.sent_max = 50, 40
+posted, replies = {}, { {ok=true, time=720, positions={}, ybx_positions={
+   {id=id,t=now+3,percent=.3725,kind='ybx',spine=9,xp='invalid'},
+   {id='wrong',t=888,percent=1.1,kind='ybx'},
+}}, {ok=true} }
+result=Sync.run(cfg)
+check(result.ok and posted[1].payload.ybx and result.ybx_snapshot,'reader advertises support and receives a complete snapshot')
+check(#result.positions==1 and result.positions[1].percent==.3725 and result.positions[1].spine==nil and result.positions[1].xp==nil,'a YBX place uses only a valid percentage')
+Places.merge(result)
+check(data.remote[id] and data.remote[id].kind=='ybx','offer saved for next open')
+Places.merge({positions={}})
+check(data.remote[id]~=nil,'ordinary or interrupted sync does not clear an offer')
+Places.merge({ybx_snapshot=true,positions={}})
+check(not data.remote[id],'authoritative unlink cancels pending offer')
+
 print(string.format('light sync: %d checks passed', checks))
