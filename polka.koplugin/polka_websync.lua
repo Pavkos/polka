@@ -890,6 +890,7 @@ function Sync.run(cfg)
         end
         if type(hello.ybx_positions) == "table" then
             result.ybx_snapshot = true
+            if type(hello.ybx_books) == "table" then result.ybx_books = hello.ybx_books end
             for _, place in ipairs(remotePlaces(hello.ybx_positions)) do
                 if place.kind == "ybx" and place.percent and place.percent >= 0 and place.percent <= 1 then
                     place.spine, place.frac, place.xp, place.cp = nil, nil, nil, nil

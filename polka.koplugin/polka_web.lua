@@ -34,7 +34,7 @@ local Net = require("polka_net")
 local Sync = require("polka_websync")
 
 local Web = {
-    VERSION = "1.12.0",
+    VERSION = "1.13.0",
     SERVER = "https://polka.ikorkod.workers.dev",
     cfg = nil,          -- { url, token } while connected
     pid = nil,          -- the sync running now
@@ -646,6 +646,51 @@ local function post(path, body, token)
     return { url = Web.server() .. path, method = "POST", json = body or {}, token = token, timeouts = { 15, 30 } }
 end
 
+local openingRequest
+
+local function stopOpening()
+    if not openingRequest then return end
+    local request = openingRequest
+    openingRequest = nil
+    if not request.done then request:cancel() end
+end
+
+function Web.checkOpening(ui)
+    stopOpening()
+    if suspended or not Web.cfg then return end
+    local Places = require("polka_places")
+    local id = Places.linked(ui)
+    if not id or Places.outgoing(id) or not online() then return end
+    local cfg, opening = Web.cfg, ui._polka_place
+    local request = post("/api/device/sync", { ybx_open = id }, cfg.token)
+    request.timeouts = { 3, 5 }
+    local handle
+    handle = Net.async(function() return Net.call(request) end, function(result)
+        if not handle or openingRequest ~= handle then return end
+        openingRequest = nil
+        if not suspended and Web.cfg == cfg and result.status == 200 then
+            Places.applyYbx(ui, opening, id, result.data)
+        end
+    end, 6)
+    openingRequest = handle
+end
+
+-- Suspend may immediately stop the event loop. Commit locally first, then
+-- make one short request only on a connection already up. Leave the normal
+-- sync queue intact: it owns acknowledgements and retries.
+function Web.sendBeforeSleep(ui)
+    if not Web.cfg or Web.pid or not ui then return end
+    local Places = require("polka_places")
+    local id = Places.linked(ui)
+    local position = Places.outgoing(id)
+    if not position or not online() then return end
+    local request = post("/api/device/sync", {
+        ybx = true, ybx_sleep = id, light = true, positions = { position },
+    }, Web.cfg.token)
+    request.timeouts = { 2, 4 }
+    Net.call(request)
+end
+
 --- Asks the site for a pairing code: on_done({ code, poll, url, expires, site } or { error }).
 function Web.pairStart(on_done)
     local body = { kind = "kindle", hw = Web.hw(), model = Web.model(), polka = Web.VERSION, koreader = Web.koreader() }
@@ -731,12 +776,14 @@ function Web.onNetworkConnected()
 end
 
 function Web.onCloseDocument()
+    stopOpening()
     if Web.cfg and online() then Web.request(4) end
 end
 
 -- A due timer must not compete with the resume or network event after sleep.
 function Web.onSuspend()
     suspended = true
+    stopOpening()
     if scheduled then UIManager:unschedule(scheduled); scheduled = nil end
 end
 

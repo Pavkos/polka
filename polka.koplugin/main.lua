@@ -154,8 +154,8 @@ function Polka:onReaderReady()
     state.pending_jump = nil
     local doc = self.ui and self.ui.document
     if not (jump and doc and doc.file == jump.file) then
-        -- another reader got further in this book later: offer to go there
         local ui = self.ui
+        UI.safely(Web.checkOpening, ui)
         UIManager:scheduleIn(1, function()
             if ui.document then UI.safely(Places.offer, ui) end
         end)
@@ -192,6 +192,7 @@ function Polka:onSuspend()
     pcall(Web.onSuspend)
     if self.ui and self.ui.document then
         pcall(require("polka_places").record, self.ui)
+        pcall(Web.sendBeforeSleep, self.ui)
     end
     pcall(function() require("polka_room").onSuspend() end)
 end

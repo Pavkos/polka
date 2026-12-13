@@ -211,6 +211,14 @@ function Places.merge(last)
             end
         end
     end
+    if type(last.ybx_books) == "table" then
+        local links = {}
+        for _, id in ipairs(last.ybx_books) do
+            if type(id) == "string" and #id == 32 and id:match("^%x+$") then links[id] = true end
+        end
+        open():saveSetting("ybx_books", links)
+        changed = true
+    end
     if last.ybx_snapshot then
         -- A revoked link or a conflict cancels an outstanding offer.
         for id, r in pairs(remote) do
@@ -235,6 +243,7 @@ end
 function Places.reset()
     local s = open()
     s:saveSetting("remote", {})
+    s:saveSetting("ybx_books", {})
     s:saveSetting("declined", {})
     s:flush()
 end
@@ -351,6 +360,45 @@ function Places.go(ui, r)
     end
 end
 
+-- Only the linked physical EPUB may start a network check.
+function Places.linked(ui)
+    if not ui or not ui.document or not (ui.document.file or ""):lower():match("%.epub$") then return end
+    local links = tbl("ybx_books")
+    if not next(links) then return end
+    local id = Places.bookId(ui)
+    if id and links[id] then return id end
+end
+
+function Places.outgoing(id)
+    local p = id and tbl("pending")[id] and tbl("mine")[id]
+    if type(p) == "table" and tonumber(p.t) and tonumber(p.percent) then
+        return { id = id, t = p.t, percent = p.percent, spine = p.spine, frac = p.frac, xp = p.xp }
+    end
+end
+
+function Places.applyYbx(ui, opening, id, reply)
+    if not opening or ui._polka_place ~= opening or opening.moved_at or opening.jumped or
+       Places.linked(ui) ~= id or Places.outgoing(id) or type(reply) ~= "table" or reply.ok ~= true then return end
+    if type(reply.ybx_books) ~= "table" then return end
+    if reply.ybx_books[1] ~= id then
+        tbl("ybx_books")[id] = nil
+        if (tbl("remote")[id] or {}).kind == "ybx" then tbl("remote")[id] = nil end
+        flush()
+        return
+    end
+    local r = type(reply.ybx_positions) == "table" and reply.ybx_positions[1]
+    if type(r) ~= "table" or r.id ~= id or r.kind ~= "ybx" or type(r.t) ~= "number" or
+       type(r.percent) ~= "number" or not (r.percent > 0 and r.percent <= 1) then return end
+    local mine = tbl("mine")[id]
+    local here = Places.here(ui)
+    if not here or not opening.start or here.percent ~= opening.start.percent or r.percent <= here.percent or
+       (mine and (tonumber(mine.t) or 0) > (tonumber(r.base) or 0)) or
+       r.t <= (tonumber(tbl("declined")[id]) or 0) then return end
+    -- Discard any external XPath or chapter fields. Do not echo a programmatic jump.
+    Places.go(ui, {kind = "ybx", percent = r.percent})
+    if opening.jumped then tbl("declined")[id] = r.t; flush() end
+end
+
 --- Called once the book is on screen: offers a newer place from another reader.
 function Places.offer(ui)
     local Web = require("polka_web")
@@ -358,6 +406,7 @@ function Places.offer(ui)
     local id = Places.bookId(ui)
     local r = id and tbl("remote")[id]
     if type(r) ~= "table" or not tonumber(r.t) then return end
+    if r.kind == "ybx" and tbl("ybx_books")[id] then return end
     local declined = tonumber(tbl("declined")[id])
     if declined and declined >= r.t then return end
     local mine = tbl("mine")[id]
