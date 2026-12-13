@@ -354,12 +354,9 @@ function Aa:build()
         add(weight_group)
     end
     add(UI.vgap(UI.px(10)))
-    local classic = reader:classicBookStyle()
-    add(UI.tap(UI.pad(UI.text{ text = classic and "Классический вид включён" or "Классический вид для этой книги  ›",
-        size = 14, color = classic and UI.C.text3 or UI.C.ink, max_width = cw },
-        { top = UI.px(4), bottom = UI.px(12) }), function()
-            if not classic then self:apply(function() reader:useClassicBookStyle() end) end
-        end))
+    add(UI.tap(UI.pad(UI.text{ text = "Оформление и классический вид  ›",
+        size = 14, color = UI.C.ink, max_width = cw },
+        { top = UI.px(4), bottom = UI.px(12) }), function() self:layouts() end))
 
     self.sheet = FrameContainer:new{
         background = UI.C.paper,
@@ -375,6 +372,29 @@ function Aa:build()
 end
 
 -- Apply a change: the book re-renders underneath, then the panel shows the new state.
+function Aa:layouts()
+    local reader, buttons, dialog = self.reader, {}
+    local function choice(text, apply)
+        buttons[#buttons + 1] = {{ text = text, callback = function()
+            UIManager:close(dialog)
+            self:apply(apply)
+        end }}
+    end
+    for i, label in ipairs({ "Плотно", "Обычно", "Крупно" }) do
+        local size, spacing, m = ({18,22,30})[i], Aa.SPACING[i].value, Aa.MARGINS[i]
+        choice(label, function()
+            if reader:fontSize() ~= size then reader:setFontSize(size) end
+            if reader:lineSpacing() ~= spacing then reader:setLineSpacing(spacing) end
+            local h,t,b = reader:margins()
+            if h ~= m.h or t ~= m.t or b ~= m.b then reader:setMargins(m.h,m.t,m.b) end
+        end)
+    end
+    choice(reader:classicBookStyle() and "Классический вид  ✓" or "Классический вид для этой книги",
+        function() if not reader:classicBookStyle() then reader:useClassicBookStyle() end end)
+    dialog = require("ui/widget/buttondialog"):new{ title = "Оформление текста", buttons = buttons }
+    UIManager:show(dialog)
+end
+
 function Aa:apply(fn)
     UI.safely(fn)
     self:build()

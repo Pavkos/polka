@@ -64,6 +64,17 @@ end
 local function sortDialog(shell)
     local dialog
     local buttons = {}
+    for i, f in ipairs(Books.FILTERS or {}) do
+        if i % 2 == 1 then buttons[#buttons + 1] = {} end
+        local id = f.id
+        table.insert(buttons[#buttons], {
+            text = f.label .. ((shell.lib.filter or "all") == id and "  ✓" or ""),
+            callback = function()
+                UIManager:close(dialog)
+                shell:openLibrary{ filter = id }
+            end,
+        })
+    end
     for _, s in ipairs(Books.SORTS) do
         table.insert(buttons, {{
             text = s.label .. (shell.lib.sort == s.id and "  ✓" or ""),
@@ -74,7 +85,7 @@ local function sortDialog(shell)
             end,
         }})
     end
-    dialog = ButtonDialog:new{ title = "Сортировка", title_align = "center", buttons = buttons }
+    dialog = ButtonDialog:new{ title = "Фильтр и сортировка", title_align = "center", buttons = buttons }
     UIManager:show(dialog)
 end
 
@@ -160,11 +171,14 @@ function Library.build(shell, W, H)
     for _, s in ipairs(Books.SORTS) do
         if s.id == shell.lib.sort then sort_label = s.label end
     end
-    local sorter = UI.tap(UI.text{ text = sort_label .. "  ▾", size = 15, family = "sans_bold", color = UI.C.text2 },
+    for _, f in ipairs(Books.FILTERS or {}) do
+        if f.id == shell.lib.filter and f.id ~= "all" then sort_label = f.label end
+    end
+    local sorter = UI.tap(UI.text{ text = sort_label .. "  ▾", size = 15, max_width = math.floor(cw * 0.50), family = "sans_bold", color = UI.C.text2 },
         function() sortDialog(shell) end)
     local right
     if shell.lib.query then
-        right = UI.tap(UI.pill(UI.text{ text = "«" .. shell.lib.query .. "»   ✕", size = 14 },
+        right = UI.tap(UI.pill(UI.text{ text = "«" .. shell.lib.query .. "»   ✕", size = 14, max_width = math.max(UI.px(30), cw - sorter:getSize().w - UI.px(32)) },
             { hpad = UI.px(10), vpad = UI.px(3), radius = UI.px(12) }),
             function() shell:openLibrary{ query = "" } end)
     else
@@ -200,7 +214,9 @@ function Library.build(shell, W, H)
 
     if #items == 0 then
         local msg
-        if shell.lib.query then
+        if shell.lib.filter and shell.lib.filter ~= "all" then
+            msg = "Нет книг с таким статусом. Нажмите, чтобы убрать фильтр."
+        elseif shell.lib.query then
             msg = "Ничего не нашлось по запросу «" .. shell.lib.query .. "»."
         elseif Books.records and #Books.records == 0 then
             msg = "В папке " .. (Books.root or "") .. " пока нет книг. Папку можно поменять в настройках."
@@ -208,7 +224,11 @@ function Library.build(shell, W, H)
             msg = "На этой полке пока пусто."
         end
         add(UI.vgap(UI.px(40)))
-        add(UI.para{ text = msg, size = 17, color = UI.C.text2, width = cw, align = "center" })
+        local empty = UI.para{ text = msg, size = 17, color = UI.C.text2, width = cw, align = "center" }
+        if shell.lib.filter and shell.lib.filter ~= "all" then
+            empty = UI.tap(empty, function() shell:openLibrary{ filter = "all" } end)
+        end
+        add(empty)
         return UI.pad(vg, { left = M, right = M })
     end
 

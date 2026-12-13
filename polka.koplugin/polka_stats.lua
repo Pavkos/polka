@@ -157,6 +157,22 @@ function Stats.compute()
     return res
 end
 
+-- Day zero is the last day of the selected snapshot, including offline snapshots.
+function Stats.periods(seconds)
+    local r = { week = 0, previous = 0, total = 0, active = 0, best = 0 }
+    local counted = 0
+    for age = 0, 29 do
+        local value = math.max(0, tonumber(seconds(age)) or 0)
+        if age < 7 then r.week = r.week + value
+        elseif age < 14 then r.previous = r.previous + value end
+        if value >= MIN_SECS then r.active, counted = r.active + 1, counted + value end
+        r.total = r.total + value
+        r.best = math.max(value, r.best)
+    end
+    r.average = math.floor(counted / math.max(1, r.active))
+    return r
+end
+
 function Stats._compute()
     local c = refresh()
     local off = c.off

@@ -417,7 +417,21 @@ function Books:childShelves(shelf)
     return self.subshelves[Books.shelfParent(shelf)] or {}
 end
 
-function Books:list(shelf, sort_id, query)
+Books.FILTERS = {
+    { id = "all", label = "Все" }, { id = "new", label = "Новые" },
+    { id = "reading", label = "Читаю" }, { id = "almost", label = "Почти дочитал" },
+    { id = "complete", label = "Прочитано" }, { id = "abandoned", label = "Отложено" },
+}
+
+local function matches(rec, filter)
+    local pct = tonumber(rec.percent) or 0
+    if rec.status == "abandoned" then return filter == "abandoned" end
+    if rec.status == "complete" or pct >= 0.99 then return filter == "complete" end
+    if rec.status == "new" then return filter == "new" end
+    return filter == "reading" or (filter == "almost" and pct >= 0.8)
+end
+
+function Books:list(shelf, sort_id, query, filter)
     local out = {}
     local q = query and query ~= "" and sortKey(query) or nil
     for _, rec in ipairs(self.records or {}) do
@@ -426,7 +440,10 @@ function Books:list(shelf, sort_id, query)
             self:brief(rec)
             if not q or rec.key_title:find(q, 1, true) or rec.key_author:find(q, 1, true)
                     or rec.key_name:find(q, 1, true) then
-                out[#out + 1] = rec
+                -- Default browsing must never open every book's sidecar.
+                if not filter or filter == "all" or matches(self:info(rec), filter) then
+                    out[#out + 1] = rec
+                end
             end
         end
     end
@@ -476,9 +493,11 @@ end
 function Books:libraryList(view)
     local order = view._order
     if not order or order.records ~= self.records or order.shelf ~= view.shelf
-            or order.sort ~= view.sort or order.query ~= view.query then
+            or order.sort ~= view.sort or order.query ~= view.query or order.filter ~= view.filter
+            or (view.filter and view.filter ~= "all" and order.generation ~= self.generation) then
         order = { records = self.records, shelf = view.shelf, sort = view.sort, query = view.query,
-                  items = self:list(view.shelf, view.sort, view.query) }
+                  filter = view.filter, generation = self.generation,
+                  items = self:list(view.shelf, view.sort, view.query, view.filter) }
         view._order = order
     end
     return order.items

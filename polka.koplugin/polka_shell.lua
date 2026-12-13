@@ -504,6 +504,7 @@ function Shell:openLibrary(opts)
     opts = opts or {}
     if opts.shelf ~= nil then self.lib.shelf = opts.shelf end
     if opts.sort then self.lib.sort = opts.sort end
+    if opts.filter then self.lib.filter = opts.filter end
     if opts.query ~= nil then self.lib.query = opts.query ~= "" and opts.query or nil end
     self.lib.page = opts.page or 1
     if self.tab ~= "library" then self:leaveView() end

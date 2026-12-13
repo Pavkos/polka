@@ -158,6 +158,22 @@ local function heroRow(shell, s, cw, finished)
     }
 end
 
+local function comparison(cw, label, summary, seconds)
+    return UI.tap(header(cw, label .. "  ›", summary), function()
+        local r = Stats.periods(seconds)
+        local function time(n)
+            if n > 0 and n < 60 then return n .. " с" end
+            return UI.duration(n, false)
+        end
+        UIManager:show(require("ui/widget/infomessage"):new{ text = table.concat({
+            "Последние 7 дней   " .. time(r.week), "Предыдущие 7 дней   " .. time(r.previous),
+            "", "За 30 дней   " .. time(r.total), "Дней с чтением   " .. r.active,
+            "В среднем за день чтения   " .. time(r.average), "Лучший день   " .. time(r.best),
+            "", "День чтения засчитывается с одной минуты.",
+        }, "\n") })
+    end)
+end
+
 local function weekChart(s, cw, chart_h)
     local col_w = floor(cw / 7)
     local bar_w = floor(col_w * 0.46)
@@ -394,7 +410,10 @@ local function overview(shell, s, model, cw, H)
     add(UI.bar(cw, UI.px(4), math.min(1, finished / goal())))
 
     add(UI.vgap(UI.px(20)))
-    add(header(cw, "Эта неделя", string.format("%s · в среднем %s в день", UI.duration(s.week_total), UI.duration(s.week_avg))))
+    add(comparison(cw, "Эта неделя", UI.duration(s.week_total) .. " · 7 и 30 дней", function(age)
+        local d = s.raw.days[s.today_day - age]
+        return d and d.secs or 0
+    end))
     add(UI.vgap(UI.px(8)))
     add(weekChart(s, cw, UI.px(62)))
 
@@ -774,7 +793,8 @@ local function sharedOverview(shell, cw, H)
         add(UI.split(cw, UI.text{ text = days[1] and days[1].date or "", size = 12, color = UI.C.text3 },
             UI.text{ text = days[#days] and days[#days].date or "", size = 12, color = UI.C.text3 }))
         add(UI.vgap(UI.px(18)))
-        add(header(cw, "За неделю · всего", UI.duration(r.week_seconds or 0, false) .. " · " .. UI.duration(r.total_seconds or 0, false)))
+        add(comparison(cw, "Неделя · всего", UI.duration(r.week_seconds or 0, false) .. " · " .. UI.duration(r.total_seconds or 0, false),
+            function(age) local d = days[#days - age]; return d and d.seconds or 0 end))
         add(UI.vgap(UI.px(10)))
         add(header(cw, "Дней с чтением · книг завершено", tostring(r.days_read or 0) .. " · " .. tostring(r.finished_books or 0)))
         add(UI.vgap(UI.px(10)))

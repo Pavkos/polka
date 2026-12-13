@@ -34,7 +34,7 @@ local Net = require("polka_net")
 local Sync = require("polka_websync")
 
 local Web = {
-    VERSION = "1.13.0",
+    VERSION = "1.14.0",
     SERVER = "https://polka.ikorkod.workers.dev",
     cfg = nil,          -- { url, token } while connected
     pid = nil,          -- the sync running now
