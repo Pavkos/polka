@@ -14,6 +14,7 @@ Network calls are blocking, as everywhere in KOReader; a small card tells
 what is going on, with the bytes received for downloads.
 ]]
 
+local Dev = require("polka_device")
 local ButtonDialog = require("ui/widget/buttondialog")
 local ConfirmBox = require("ui/widget/confirmbox")
 local DataStorage = require("datastorage")
@@ -679,7 +680,7 @@ function OPDS.download(shell, it, acq)
         local ctype = type(headers) == "table" and (headers["content-type"] or ""):lower() or ""
         local problem
         if write_error or not close_ok then
-            problem = "Не хватает места на Kindle — книга не сохранилась."
+            problem = Dev.t("Не хватает места на Kindle — книга не сохранилась.")
         elseif code ~= 200 then
             problem = errorText(code)
         elseif got == 0 then

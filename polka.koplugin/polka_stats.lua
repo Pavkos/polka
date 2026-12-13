@@ -233,7 +233,7 @@ function Stats._compute()
         start = weekStart(start - 3 * DAY)
     end
     s.heat = { weeks = weeks, start = start, cells = {} }
-    local read_days, year_secs = 0, 0
+    local read_days, year_secs, year_pages = 0, 0, 0
     t = start
     for w = 1, weeks do
         s.heat.cells[w] = {}
@@ -243,12 +243,15 @@ function Stats._compute()
             if t <= today then
                 if secs >= MIN_SECS then read_days = read_days + 1 end
                 year_secs = year_secs + secs
+                local day = days[dayOf(t)]
+                year_pages = year_pages + (day and day.pages or 0)
             end
             t = nextDay(t)
         end
     end
     s.heat.read_days = read_days
     s.heat.secs = year_secs
+    s.heat.pages = year_pages
 
     -- Pace: pages per hour over the last 30 days (fall back to all time).
     local p_secs, p_pages = 0, 0

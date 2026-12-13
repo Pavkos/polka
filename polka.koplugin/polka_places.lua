@@ -158,6 +158,9 @@ function Places.opened(ui)
 end
 
 --- The book is being closed: if the reader moved, that is the new place here.
+-- (Also called with the book still open — the Kindle goes to sleep, a sync starts
+-- while reading — so the time is that of the last page turned, not of this call:
+-- a book left open overnight must not look read in the morning.)
 function Places.record(ui)
     local info = ui._polka_place
     local here = Places.here(ui)
@@ -172,11 +175,25 @@ function Places.record(ui)
     if not moved then return end
     local id = Places.bookId(ui)
     if not id then return end
+    local now = os.time()
+    local t = info and tonumber(info.moved_at) or now
+    if t > now then t = now end
     tbl("mine")[id] = {
-        t = os.time(), percent = here.percent, spine = here.spine, frac = here.frac, xp = here.xp,
+        t = t, percent = here.percent, spine = here.spine, frac = here.frac, xp = here.xp,
     }
     tbl("pending")[id] = true
     flush()
+    if info then
+        -- noted: the next call records only if the reader moves on from here
+        info.start, info.jumped = here, nil
+    end
+    return true
+end
+
+--- A page was turned (or the text scrolled): when the reader was last here.
+function Places.moved(ui)
+    local info = ui and ui._polka_place
+    if info then info.moved_at = os.time() end
 end
 
 --- What a finished sync brought (polka_web): sent places stop being pending,
@@ -216,13 +233,72 @@ function Places.reset()
     s:flush()
 end
 
+-- A render-only view of incoming places. Never writes settings, hashes books,
+-- changes their local progress/status, or changes the library's frozen order.
+-- The sync checksum cache is read once per view, then verified for visible files.
+function Places.displaySnapshot()
+    local function none() end
+    if not require("polka_web").configured() then return none end
+    local ok, state = pcall(function()
+        local s = open()
+        local remote = s:readSetting("remote")
+        if type(remote) ~= "table" or not next(remote) then return end
+        local ids = LuaSettings:open(require("polka_websync").STATE):readSetting("md5")
+        if type(ids) ~= "table" then return end
+        return { remote = remote, ids = ids, mine = s:readSetting("mine") or {},
+                 pending = s:readSetting("pending") or {}, declined = s:readSetting("declined") or {} }
+    end)
+    if not ok or not state then return none end
+    local function number(v)
+        local n = tonumber(v)
+        return n and n == n and n > -math.huge and n < math.huge and n or nil
+    end
+    return function(rec)
+        local safe, result = pcall(function()
+            local c = state.ids[rec.path]
+            if type(c) ~= "table" or type(c.h) ~= "string" or #c.h ~= 32 or c.h:find("[^%x]") then return end
+            local attr = lfs.attributes(rec.path)
+            if not attr or attr.mode ~= "file" or c.s ~= attr.size or c.m ~= attr.modification then return end
+            local id = c.h:lower()
+            local r = state.remote[id]
+            if type(r) ~= "table" then return end
+            local t, percent = number(r.t), number(r.percent)
+            if not t or t <= 0 or not percent or percent < 0 or percent > 1 then return end
+            local declined = number(state.declined[id])
+            if declined and declined >= t then return end
+            local mine = state.mine[id]
+            local local_t = type(mine) == "table" and number(mine.t) or nil
+            -- An unsent place without a reliable clock always keeps local priority.
+            if state.pending[id] and (not local_t or local_t <= 0) then return end
+            local_t = math.max(local_t or 0, 0)
+            local sidecar = DocSettings:findSidecarFile(rec.path)
+            if sidecar then
+                local modified = number(lfs.attributes(sidecar, "modification"))
+                if not modified then return end
+                local_t = math.max(local_t, modified)
+            end
+            -- Match the existing confirmation's conservative clock-skew margin.
+            if t <= local_t + 30 then return end
+            return { percent = percent, t = t, kind = r.kind, model = r.model }
+        end)
+        if safe then return result end
+    end
+end
+
+function Places.displayLabel(remote)
+    local name = require("polka_device").brandOf(remote.kind, remote.model)
+    return "На " .. (name or "устройстве") .. " · " .. require("polka_ui").percent(remote.percent)
+end
+
 -- Offering a newer place ------------------------------------------------------------
 
-local function readerName(kind)
-    if kind == "xteink" then return "Xteink" end
-    if kind == "iphone" then return "iPhone" end
-    if kind == "kindle" then return "другом Kindle" end
-    return "другой читалке"
+-- «на другом Kindle», «на Kobo»: the other reader by its brand (the site sends the model).
+local function readerName(kind, model)
+    local Dev = require("polka_device")
+    local name = Dev.brandOf(kind, model)
+    if not name then return "другой читалке" end
+    if kind == "kindle" and name == Dev.brand() then return "другом " .. name end
+    return name
 end
 
 local function pct(p)
@@ -293,7 +369,7 @@ function Places.offer(ui)
         flush()
     end
     Sheet:new{
-        title = "Продолжить с места на " .. readerName(r.kind) .. "?",
+        title = "Продолжить с места на " .. readerName(r.kind, r.model) .. "?",
         body = string.format("Там — %s, стр. %d. Здесь — %s.", pct(there), page, here and pct(here.percent) or "начало"),
         buttons = {
             { text = "Перейти", primary = true, callback = function()

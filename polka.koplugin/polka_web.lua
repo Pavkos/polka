@@ -23,6 +23,7 @@ The address and the key are kept in KOReader's settings ("polka_web":
 honoured, and a key the site no longer accepts (401) is forgotten quietly.
 ]]
 
+local Dev = require("polka_device")
 local Device = require("device")
 local UIManager = require("ui/uimanager")
 local ffiutil = require("ffi/util")
@@ -33,7 +34,7 @@ local Net = require("polka_net")
 local Sync = require("polka_websync")
 
 local Web = {
-    VERSION = "1.8.0",
+    VERSION = "1.11.1",
     SERVER = "https://polka.ikorkod.workers.dev",
     cfg = nil,          -- { url, token } while connected
     pid = nil,          -- the sync running now
@@ -55,6 +56,7 @@ local POLL = 0.7
 
 local inited = false
 local ticking = false
+local suspended = false
 local scheduled = nil   -- the next automatic sync
 
 -- Seconds that do not count while the Kindle sleeps.
@@ -192,7 +194,11 @@ local MODELS = {
     KindleOasis3 = "Kindle Oasis 3", KindleScribe = "Kindle Scribe",
 }
 
+-- A Kindle by its model; a Kobo, a PocketBook or an Android by its brand first
+-- («Kobo Clara 2e»): the site tells KOReader's readers apart by that word.
 function Web.model()
+    local other = Dev.model()
+    if other then return other end
     local m = Device.model or "Kindle"
     return MODELS[m] or m
 end
@@ -289,6 +295,13 @@ local function reading()
     return ReaderUI and ReaderUI.instance ~= nil
 end
 
+-- The open book, if any.
+local function readerUI()
+    local ReaderUI = package.loaded["apps/reader/readerui"]
+    local ui = ReaderUI and ReaderUI.instance
+    return ui and ui.document and ui or nil
+end
+
 local function clock(t)
     t = tonumber(t) or os.time()
     local now = os.date("*t")
@@ -344,10 +357,11 @@ function Web.summary(short)
     local got = type(last.downloaded) == "table" and last.downloaded or {}
     if not last.ok and last.later then
         -- the site's daily budget: everything waits, the next try comes by itself
+        if last.quota then return "Лимит сайта · повтор после " .. os.date("%H:%M", last.retry_at or os.time()) end
         return "Синхронизирую позже" .. (#got > 0 and (" · +" .. books(#got)) or "")
     end
     if not last.ok and last.clock then
-        return short and "Проверьте дату и время на Kindle" or Net.CLOCK
+        return short and Dev.t("Проверьте дату и время на Kindle") or Net.CLOCK
     end
     if not last.ok then
         local text = "Не получилось " .. clock(last.at) .. ": " .. tostring(last.error or "ошибка")
@@ -426,7 +440,13 @@ local function remember(last)
             save(s)
         end
     end
+    if Sync.adoptGoal(last.goal) then
+        G_reader_settings:flush()
+        last.goal_updated = true
+    end
+    if require("polka_marks").adopt(last.marks) then G_reader_settings:flush() end
     pcall(function() require("polka_places").merge(last) end)
+    if last.shared_updated then require("polka_shared").invalidate() end
 end
 
 local function finished()
@@ -445,6 +465,17 @@ local function finished()
     Web.last = last
     if last.ok then Web.last_ok = last.at end
     if remember(last) then return end
+    if last.light then
+        -- The book was open all along. If another reader got further in it meanwhile
+        -- (and nobody turned a page here since), offer to go there right away.
+        local ui = readerUI()
+        if ui and last.ok then
+            pcall(function()
+                local UI = require("polka_ui")
+                UI.safely(require("polka_places").offer, ui)
+            end)
+        end
+    end
     local got = type(last.downloaded) == "table" and #last.downloaded or 0
     local refreshed = false
     if got > 0 then
@@ -460,6 +491,11 @@ local function finished()
             shell:refresh("ui")
             refreshed = true
         end
+    end
+    if (last.shared_updated or last.goal_updated) and not refreshed then
+        local Shell = package.loaded["polka_shell"]
+        local shell = Shell and Shell.current
+        if shell and shell.shown then shell:refresh("ui"); refreshed = true end
     end
     if not refreshed then Web.refreshRow() end
     if Web.again then
@@ -507,7 +543,7 @@ local function poll()
 end
 
 -- Starts a sync now (if none is running). Returns true when it started.
-function Web.start()
+function Web.start(light)
     if not Web.cfg then return false end
     if Web.pid then
         Web.again = true
@@ -519,6 +555,11 @@ function Web.start()
         Web.refreshRow()
         return false
     end
+    if light then
+        -- where the reader is now, so that the other readers of the card can offer it
+        local ui = readerUI()
+        if ui then pcall(require("polka_places").record, ui) end
+    end
     if wifiUpload() then
         Web.request(120, true) -- after the books from the phone
         return false
@@ -528,7 +569,7 @@ function Web.start()
         scheduled = nil
     end
     local cfg = { url = Web.cfg.url, token = Web.cfg.token, version = Web.VERSION,
-                  places = require("polka_places").FILE }
+                  places = require("polka_places").FILE, light = light and true or nil }
     local text = "Собираю, что изменилось…"
     local f = io.open(Sync.PROGRESS, "w")
     if f then
@@ -567,16 +608,19 @@ local function retryAt()
 end
 
 -- An automatic sync in `delay` seconds (or later, to keep MIN_GAP, and not
--- before the time the site asked for). With a book open by then it waits
--- for the book to be closed. `no_gap`: the reader asked for it.
+-- before the time the site asked for). With a book open by then it is a light
+-- one: only the place and the reading time go, and the places of the other
+-- readers come (see Sync.run); the rest waits for the book to be closed.
+-- `no_gap`: the reader asked for it.
 function Web.request(delay, no_gap)
-    if not Web.cfg then return end
+    if suspended or not Web.cfg then return end
     local at = os.time() + (delay or 0)
-    if not no_gap then at = math.max(at, Web.last_try + MIN_GAP, retryAt()) end
+    at = math.max(at, retryAt())
+    if not no_gap then at = math.max(at, Web.last_try + MIN_GAP) end
     if scheduled then UIManager:unschedule(scheduled) end
     scheduled = function()
         scheduled = nil
-        if not reading() then Web.start() end
+        if not suspended and online() then Web.start(reading()) end
     end
     UIManager:scheduleIn(math.max(0, at - os.time()), scheduled)
 end
@@ -690,9 +734,21 @@ function Web.onCloseDocument()
     if Web.cfg and online() then Web.request(4) end
 end
 
+-- A due timer must not compete with the resume or network event after sleep.
+function Web.onSuspend()
+    suspended = true
+    if scheduled then UIManager:unschedule(scheduled); scheduled = nil end
+end
+
+-- The Kindle woke up with Wi‑Fi already on (no «connected» event then).
+function Web.onResume()
+    suspended = false
+    if Web.cfg and not Web.pid and online() then Web.request(8) end
+end
+
 local function tick()
     UIManager:scheduleIn(PERIOD, tick)
-    if not Web.cfg or Web.pid or reading() or not online() then return end
+    if suspended or not Web.cfg or Web.pid or not online() then return end
     Web.request(0)
 end
 

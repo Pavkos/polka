@@ -16,11 +16,13 @@ local VerticalGroup = require("ui/widget/verticalgroup")
 
 local Books = require("polka_books")
 local Covers = require("polka_covers")
+local Places = require("polka_places")
 local UI = require("polka_ui")
 
 local Home = {}
 
-local function progressLine(rec)
+local function progressLine(rec, remote)
+    if remote then return Places.displayLabel(remote) end
     if rec.status == "complete" then
         return "Прочитано"
     end
@@ -35,7 +37,8 @@ local function progressLine(rec)
     return text
 end
 
-local function currentCard(shell, rec, cw, max_h)
+local function currentCard(shell, rec, cw, max_h, incoming)
+    local remote = incoming(rec)
     local cover_w = math.floor(cw * 0.27)
     local cover_h = math.floor(cover_w * 1.5)
     if max_h and cover_h > max_h then
@@ -58,9 +61,9 @@ local function currentCard(shell, rec, cw, max_h)
         { border = UI.px(2), border_color = UI.C.ink, hpad = UI.px(26), vpad = UI.px(7), radius = UI.px(8) })
     local bottom = VerticalGroup:new{
         align = "left",
-        UI.bar(tw, UI.px(5), rec.percent or 0),
+        UI.bar(tw, UI.px(5), remote and remote.percent or rec.percent or 0),
         UI.vgap(UI.px(8)),
-        UI.text{ text = progressLine(rec), size = 15, color = UI.C.text2, max_width = tw },
+        UI.text{ text = progressLine(rec, remote), size = 15, color = UI.C.text2, max_width = tw },
         UI.vgap(UI.px(16)),
         button,
     }
@@ -93,7 +96,7 @@ local function emptyCard(shell, cw)
     return group
 end
 
-local function coverRow(shell, recs, cw, n, max_h)
+local function coverRow(shell, recs, cw, n, max_h, incoming)
     local gap = UI.px(16)
     local w = math.floor((cw - (n - 1) * gap) / n)
     local h = math.floor(w * 1.5)
@@ -101,15 +104,29 @@ local function coverRow(shell, recs, cw, n, max_h)
         h = max_h
     end
     local row = HorizontalGroup:new{ align = "top" }
+    local shared, has_shared = {}, false
+    for i, rec in ipairs(recs) do
+        shared[i] = incoming(rec)
+        if shared[i] then has_shared = true end
+    end
+    local origin_h = has_shared and UI.text{ text = "Ag", size = 11 }:getSize().h or 0
+    h = h - origin_h
     for i, rec in ipairs(recs) do
         local col = VerticalGroup:new{ align = "center", Covers.widget(rec, w, h), UI.vgap(UI.px(6)) }
         local fw = Covers.fittedWidth(rec, w, h)
-        if rec.status == "complete" then
+        local remote = shared[i]
+        if remote then
+            table.insert(col, UI.bar(fw, UI.px(3), remote.percent))
+        elseif rec.status == "complete" then
             table.insert(col, UI.bar(fw, UI.px(3), 1, UI.C.mid))
         elseif rec.percent and rec.percent > 0 then
             table.insert(col, UI.bar(fw, UI.px(3), rec.percent))
         else
             table.insert(col, UI.vgap(UI.px(3)))
+        end
+        if has_shared then
+            table.insert(col, remote and UI.text{ text = Places.displayLabel(remote), size = 11,
+                color = UI.C.text2, max_width = w } or UI.vgap(origin_h))
         end
         table.insert(row, UI.tap(col, function() shell:openBook(rec.path) end, function() shell:bookActions(rec) end))
         if i < #recs then table.insert(row, UI.hgap(gap)) end
@@ -142,6 +159,7 @@ local function shelfGrid(shell, shelves, cw, row_h, rows)
 end
 
 function Home.build(shell, W, H)
+    local incoming = Places.displaySnapshot()
     local M = shell:margin()
     local cw = W - 2 * M
     local vg = VerticalGroup:new{ align = "left" }
@@ -156,7 +174,7 @@ function Home.build(shell, W, H)
     if cur then
         add(UI.sectionHeader(cw, "Продолжить чтение"))
         add(UI.vgap(UI.px(10)))
-        add(currentCard(shell, cur, cw, math.floor(H * 0.36)))
+        add(currentCard(shell, cur, cw, math.floor(H * 0.36), incoming))
     else
         add(emptyCard(shell, cw))
     end
@@ -167,7 +185,7 @@ function Home.build(shell, W, H)
         add(UI.vgap(UI.px(24)))
         add(UI.sectionHeader(cw, "Недавние", "Все", function() shell:openLibrary{ shelf = "*", sort = "recent" } end))
         add(UI.vgap(UI.px(8)))
-        add(coverRow(shell, recent, cw, n, math.floor(H * 0.25)))
+        add(coverRow(shell, recent, cw, n, math.floor(H * 0.25), incoming))
     end
 
     local shelves = Books.shelves or {}

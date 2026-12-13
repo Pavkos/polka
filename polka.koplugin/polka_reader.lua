@@ -550,7 +550,8 @@ end
 function Reader:applyNewBookDefaults()
     local ds = self.ui.doc_settings
     if not ds or not self.ui.rolling then return end
-    for _, key in ipairs({ "last_xpointer", "doc_props", "font_face", "copt_font_size", "copt_h_page_margins" }) do
+    -- Cached title/author metadata (doc_props) does not mean the book was opened.
+    for _, key in ipairs({ "last_xpointer", "font_face", "copt_font_size", "copt_h_page_margins" }) do
         if ds:has(key) then return end -- opened before: the book keeps its own settings
     end
     local p = Reader.textPrefs()
@@ -667,6 +668,7 @@ function Reader:hasPublisherFonts()
 end
 
 function Reader:publisherFontsOn()
+    if self:configurable().embedded_fonts == 0 then return false end
     local st = self.ui.styletweak
     if not (st and st.isTweakEnabled and self:alignmentAvailable()) then return true end
     return not st:isTweakEnabled(FONT_TWEAK)
@@ -698,10 +700,38 @@ function Reader:setFont(name)
     Reader.saveTextPref("font", name)
 end
 
+-- Explicit action for this open reflowable book only. KOReader's own typeset
+-- events update configurable and preserve the current xpointer during reflow.
+-- Never reset the sidecar, font preferences, annotations or other documents.
+function Reader:classicBookStyle()
+    local cfg = self:configurable()
+    return cfg and cfg.embedded_css == 0 and cfg.embedded_fonts == 0
+end
+
+function Reader:useClassicBookStyle()
+    local ui = self.ui
+    if not ui.rolling or not ui.typeset or not ui.document or not ui.document.configurable then return false end
+    if self:classicBookStyle() then return true end
+    ui:handleEvent(Event:new("BatchedUpdate"))
+    local ok, err = pcall(function()
+        ui:handleEvent(Event:new("ToggleEmbeddedStyleSheet", false))
+        ui:handleEvent(Event:new("ToggleEmbeddedFonts", false))
+    end)
+    ui:handleEvent(Event:new("BatchedUpdateDone"))
+    if not ok then error(err) end
+    return true
+end
+
 function Reader:usePublisherFonts()
-    if self:setPublisherFontsTweak(true) then
-        self.ui.styletweak:updateCssText(true)
-    end
+    local ui = self.ui
+    ui:handleEvent(Event:new("BatchedUpdate"))
+    local ok, err = pcall(function()
+        if self:setPublisherFontsTweak(true) then ui.styletweak:updateCssText(true) end
+        ui:handleEvent(Event:new("ToggleEmbeddedStyleSheet", true))
+        ui:handleEvent(Event:new("ToggleEmbeddedFonts", true))
+    end)
+    ui:handleEvent(Event:new("BatchedUpdateDone"))
+    if not ok then error(err) end
 end
 
 -- Kindle's five levels of boldness, as KOReader's font weight (+1 is

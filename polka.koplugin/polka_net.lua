@@ -8,6 +8,7 @@ answer back through a pipe as JSON and exits, while the screen keeps
 answering taps. The copy never touches the screen or KOReader's files.
 ]]
 
+local Dev = require("polka_device")
 local UIManager = require("ui/uimanager")
 local ffiutil = require("ffi/util")
 local logger = require("logger")
@@ -339,13 +340,13 @@ function Net.errorKind(err)
 end
 
 -- On a line of its own (a status, a sheet).
-Net.CLOCK = "Не удалось проверить сайт. Проверьте дату и время на Kindle."
+Net.CLOCK = Dev.t("Не удалось проверить сайт. Проверьте дату и время на Kindle.")
 
 --- What went wrong with a background request, in Russian (for messages).
 function Net.why(err)
     if err == "timeout" then return "сайт не ответил вовремя" end
     if err == "network" then return "нет связи с сайтом" end
-    if err == "clock" then return "не удалось проверить сайт — проверьте дату и время на Kindle" end
+    if err == "clock" then return Dev.t("не удалось проверить сайт — проверьте дату и время на Kindle") end
     if err == "unauthorized" then return "сайт не принял ключ" end
     if err == "too_many" then return "слишком много запросов подряд" end
     if err == "server" then return "сайт ответил ошибкой" end

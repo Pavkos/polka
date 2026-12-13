@@ -16,6 +16,7 @@ Every request runs in the background (polka_net), so the page keeps
 answering taps; nothing pops up while the Kindle syncs.
 ]]
 
+local Dev = require("polka_device")
 local Geom = require("ui/geometry")
 local HorizontalGroup = require("ui/widget/horizontalgroup")
 local OverlapGroup = require("ui/widget/overlapgroup")
@@ -213,12 +214,12 @@ end
 
 local STATUS = {
     asking = { "Получаю код…", nil },
-    offline = { "Нужен Wi‑Fi", "Код появится, когда Kindle подключится" },
+    offline = { "Нужен Wi‑Fi", Dev.t("Код появится, когда Kindle подключится") },
     waiting = { "Жду телефон…", "Код действует 15 минут" },
     expired = { "Код устарел", "Нажмите «Новый код»" },
     error = { "Не получилось получить код", "Нет связи с сайтом — попробуйте ещё раз" },
     busy = { "Слишком много кодов подряд", "Попробуйте через несколько минут" },
-    clock = { "Не удалось проверить сайт", "Проверьте дату и время на Kindle" },
+    clock = { "Не удалось проверить сайт", Dev.t("Проверьте дату и время на Kindle") },
 }
 
 local function connectView(shell, W, H)
@@ -276,7 +277,7 @@ local function connectView(shell, W, H)
             }
         end, col_w),
         UI.vgap(UI.px(18)),
-        step(3, function(w) return UI.para{ text = "Придумайте пароль. Kindle подключится сам", size = 17, width = w, line_height = 0.35 } end, col_w),
+        step(3, function(w) return UI.para{ text = Dev.t("Придумайте пароль. Kindle подключится сам"), size = 17, width = w, line_height = 0.35 } end, col_w),
     }
     add(HorizontalGroup:new{ align = "top", qr, UI.hgap(UI.px(28)), steps })
 
@@ -381,7 +382,7 @@ end
 function Site.confirmUnlink(shell)
     local sheet
     sheet = Sheet:new{
-        title = "Отключить этот Kindle?",
+        title = Dev.t("Отключить этот Kindle?"),
         body = "Что уже на сайте — останется. Подключить снова можно в любой момент.",
         buttons = {
             { text = "Отключить", primary = true, keep_open = true, callback = function()
@@ -400,7 +401,7 @@ function Site.confirmUnlink(shell)
                         }
                     end)
                 end
-                if Web.online() then go() else Wifi.run("Нужен, чтобы отключить Kindle от сайта.", go) end
+                if Web.online() then go() else Wifi.run(Dev.t("Нужен, чтобы отключить Kindle от сайта."), go) end
             end },
             { text = "Отмена" },
         },
@@ -472,7 +473,7 @@ local function siteView(shell, W, H)
         function() Site.loginCode() end))
     table.insert(vg, row(cw, "Адрес", nil, UI.text{ text = Web.host(), size = 15, color = UI.C.text2,
         max_width = cw - UI.px(120) }, nil, 18))
-    table.insert(vg, row(cw, "Отключить этот Kindle", "Что уже на сайте — останется", chevron(),
+    table.insert(vg, row(cw, Dev.t("Отключить этот Kindle"), "Что уже на сайте — останется", chevron(),
         function() Site.confirmUnlink(shell) end))
     return UI.pad(vg, { left = M, right = M })
 end

@@ -28,6 +28,9 @@ local SLEEP_SCREENS = {
     { id = "random_image", label = "Картинка из папки" },
     { id = "disable", label = "Оставить экран как есть" },
 }
+-- Polka's own sleep screen: not one of KOReader's types, kept in its own setting.
+local SLEEP_QUOTE = "polka_quote"
+
 
 -- KOReader's full refresh rate; -1 is its "Every chapter" (what a Kindle does).
 local REFRESH = {
@@ -151,11 +154,15 @@ function SettingsPage.build(shell, W, H)
         -- this option there too.
         if not Device.supportsScreensaver or Device:supportsScreensaver() then
             local sleep_opts = {}
+            local Sleep = require("polka_sleep")
+            sleep_opts[1] = { value = SLEEP_QUOTE, label = "Цитата" }
             for _, o in ipairs(SLEEP_SCREENS) do sleep_opts[#sleep_opts + 1] = { value = o.id, label = o.label } end
-            local sleep = G_reader_settings:readSetting("screensaver_type") or "disable"
+            local sleep = Sleep.isOn() and SLEEP_QUOTE or G_reader_settings:readSetting("screensaver_type") or "disable"
             row("Экран сна", value(labelFor(sleep_opts, sleep, "Другое")), function()
                 choose("Экран сна", sleep_opts, sleep, function(v)
-                    G_reader_settings:saveSetting("screensaver_type", v)
+                    -- «Цитата» keeps KOReader's own choice underneath: it shows when there is no quote yet
+                    Sleep.set(v == SLEEP_QUOTE)
+                    if v ~= SLEEP_QUOTE then G_reader_settings:saveSetting("screensaver_type", v) end
                     shell:refresh("ui")
                 end)
             end)

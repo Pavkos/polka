@@ -28,6 +28,7 @@ The order of a sync:
   4. the covers the site asks for.
 ]]
 
+local Dev = require("polka_device")
 local DataStorage = require("datastorage")
 local DocSettings = require("docsettings")
 local LuaSettings = require("luasettings")
@@ -127,12 +128,12 @@ local function request(cfg, method, path, body, ctype, sink, timeouts)
 end
 
 local function netError(code, err)
-    if code == 401 or code == 403 then return "сайт не принял ключ Kindle" end
+    if code == 401 or code == 403 then return Dev.t("сайт не принял ключ Kindle") end
     if code == 413 then return "слишком много данных за раз" end
     if code == 429 then return "синхронизирую позже" end
     if type(code) == "number" then return string.format("сайт ответил ошибкой %d", code) end
     local kind = require("polka_net").errorKind(code or err)
-    if kind == "clock" then return "не удалось проверить сайт — проверьте дату и время на Kindle" end
+    if kind == "clock" then return Dev.t("не удалось проверить сайт — проверьте дату и время на Kindle") end
     if kind == "timeout" then return "сайт не ответил вовремя" end
     return "нет связи с сайтом"
 end
@@ -150,8 +151,11 @@ local function postJSON(cfg, path, payload)
     local code, resp = request(cfg, "POST", path, body)
     if code ~= 200 then
         local extra = {}
-        if code == 429 then
-            local t = decode(resp)
+        local t = decode(resp)
+        if code == 503 and t and t.error == "quota" then
+            extra.quota, extra.wait = true, tonumber(t.wait) or 3600
+            return nil, "достигнут лимит сайта, повторю позже", code, extra
+        elseif code == 429 then
             extra.wait = type(t) == "table" and tonumber(t.wait) or 3600
         elseif not code and require("polka_net").errorKind(resp) == "clock" then
             extra.clock = true
@@ -169,7 +173,8 @@ end
 -- (quietly, «Синхронизирую позже»), or the clock to check.
 local function noteFailure(result, code, extra)
     extra = extra or {}
-    if code == 429 then
+    if code == 429 or extra.quota then
+        result.quota = extra.quota or nil
         local wait = math.max(60, math.min(tonumber(extra.wait) or 3600, 2 * 86400))
         result.later = true
         result.retry_at = os.time() + wait
@@ -424,9 +429,26 @@ function Sync.history(by_path, sent, hl_seen)
     return rows, marks, highlights, hl_now
 end
 
+-- The card's goal for the year, when it was changed later on the iPhone or the site.
+function Sync.adoptGoal(g)
+    if type(g) ~= "table" then return false end
+    local n, t = tonumber(g.n), tonumber(g.t)
+    if not n or not t or n ~= n or t ~= t or n < 1 or n > 365
+        or n ~= math.floor(n) or t < 0 or t == math.huge or t ~= math.floor(t) then return false end
+    local mine = tonumber(G_reader_settings:readSetting("polka_goal_t")) or 0
+    if t <= mine then return false end
+    G_reader_settings:saveSetting("polka_goal", math.floor(n))
+    G_reader_settings:saveSetting("polka_goal_t", math.floor(t))
+    return true
+end
+
 -- What the reader's card shows on the Kindle: goal, challenge, rank.
 function Sync.card()
-    local out = { goal = tonumber(G_reader_settings:readSetting("polka_goal")) or 24 }
+    local out = {
+        goal = tonumber(G_reader_settings:readSetting("polka_goal")) or 24,
+        -- When the goal was last changed on this Kindle (nil: never; the card's own goal wins).
+        goal_t = tonumber(G_reader_settings:readSetting("polka_goal_t")),
+    }
     local ok, model = pcall(function()
         local Books = require("polka_books")
         if not Books.hist then Books:loadHistory() end
@@ -643,7 +665,7 @@ local function saveBook(cfg, it, on_bytes)
         if not fh:close() then write_err = true end
         if write_err then
             os.remove(part)
-            return nil, "не хватает места на Kindle"
+            return nil, Dev.t("не хватает места на Kindle")
         end
         if code ~= 200 then
             os.remove(part)
@@ -773,7 +795,7 @@ local function remotePlaces(list)
     for _, p in ipairs(type(list) == "table" and list or {}) do
         if type(p) == "table" and type(p.id) == "string" and tonumber(p.t) then
             out[#out + 1] = {
-                id = p.id, device = str(p.device), kind = str(p.kind), t = tonumber(p.t),
+                id = p.id, device = str(p.device), kind = str(p.kind), model = str(p.model), t = tonumber(p.t),
                 percent = tonumber(p.percent), spine = tonumber(p.spine), frac = tonumber(p.frac),
                 xp = str(p.xp), cp = str(p.cp),
             }
@@ -801,6 +823,7 @@ function Sync.run(cfg)
     -- 1. Hello: what the site has; where this Kindle stopped in its books and
     --    where the card's other readers did.
     local places, places_sent = pendingPlaces(cfg.places)
+    local marks, marks_newest = require("polka_marks").pending(state:readSetting("marks_sent"))
     local hello, err, code, extra = postJSON(cfg, "/api/device/sync", {
         v = 1,
         device = {
@@ -808,9 +831,12 @@ function Sync.run(cfg)
             polka = cfg.version, root = root, tz = timezone(),
         },
         settings = Sync.card(),
+        light = cfg.light or nil,
         no_cover = list(state:readSetting("no_cover") or {}),
         positions_since = tonumber(state:readSetting("positions_since")) or 0,
         positions = #places > 0 and list(places) or nil,
+        marks = #marks > 0 and list(marks) or nil,
+        marks_since = tonumber(state:readSetting("marks_since")) or 0,
     })
     if not hello then
         -- nothing is lost: the places, the covers and the data wait for the next sync
@@ -819,15 +845,88 @@ function Sync.run(cfg)
         noteFailure(result, code, extra)
         return finish()
     end
+    -- Keep the original time window until the last page has arrived. A failed
+    -- page must not advance the checkpoint or acknowledge any local changes.
+    local received, cursor = remotePlaces(hello.positions), hello.positions_next
+    local visited = {}
+    while cursor do
+        if type(cursor) ~= "string" or visited[cursor] then
+            result.error = "Сайт повторил страницу. Повторите синхронизацию."
+            return finish()
+        end
+        visited[cursor] = true
+        local page, why, status, detail = postJSON(cfg, "/api/device/sync", {
+            positions_since = tonumber(state:readSetting("positions_since")) or 0,
+            positions_after = cursor,
+        })
+        if not page or not page.ok or type(page.positions) ~= "table" then
+            result.error = why or "Не удалось получить места чтения."
+            result.unauthorized = status == 401 or nil
+            noteFailure(result, status, detail)
+            return finish()
+        end
+        for _, place in ipairs(remotePlaces(page.positions)) do received[#received + 1] = place end
+        cursor = page.positions_next
+    end
     state:saveSetting("no_cover", {})
     result.card = tonumber(hello.card)
+    -- The child cannot write reader settings. The parent adopts this after verifying
+    -- the result's token hash, so changing cards during sync cannot import an old goal.
+    result.goal = hello.goal
+    if type(hello.marks) == "table" then
+        -- A site that keeps marks always answers with its list. One that does not yet ignores
+        -- ours without a word: they are sent again once the site has learnt.
+        state:saveSetting("marks_sent", marks_newest)
+    end
+    if type(hello.marks) == "table" and tonumber(hello.time) then
+        -- (as with the goal: the parent writes them into the reader's settings)
+        result.marks = hello.marks
+        state:saveSetting("marks_since", math.max(0, math.floor(hello.time) - 1))
+    end
     if tonumber(hello.time) then
-        state:saveSetting("positions_since", math.floor(hello.time))
-        result.positions = remotePlaces(hello.positions)
+        if type(hello.positions) == "table" then
+            state:saveSetting("positions_since", math.max(0, math.floor(hello.time) - 1))
+        end
+        result.positions = received
         result.positions_time = math.floor(hello.time)
         result.positions_sent = places_sent
     end
     state:flush()
+    if cfg.light then
+        -- A book is open: only the reading time goes now (the place went with the
+        -- hello). The library, the quotes, new books and covers wait for a full sync,
+        -- which starts when the book is closed.
+        result.light = true
+        local sessions, stat_books, next_from = Sync.sessions(tonumber(state:readSetting("stats_from")) or 0)
+        local failed
+        if #sessions > 0 then
+            progress("Отправляю статистику…")
+            for _, payload in ipairs(posts({ stat_books = stat_books, progress = {}, sessions = sessions, highlights = {} })) do
+                local resp, post_err, post_code, post_extra = postJSON(cfg, "/api/device/sync", payload)
+                if not resp then
+                    if post_code == 401 then
+                        result.unauthorized = true
+                        result.error = post_err
+                        return finish()
+                    end
+                    noteFailure(result, post_code, post_extra)
+                    failed = post_err or "error"
+                    break
+                end
+            end
+            if not failed then
+                local newest = 0
+                for _, s in ipairs(sessions) do if s.s > newest then newest = s.s end end
+                state:saveSetting("stats_from", next_from)
+                state:saveSetting("sent_max", math.max(tonumber(state:readSetting("sent_max")) or 0, newest))
+                state:flush()
+                result.sent = { sessions = #sessions, highlights = 0, books = 0 }
+            end
+        end
+        result.ok = not failed
+        result.error = failed
+        return finish()
+    end
     local latest = hello
 
     -- 2. What changed — or everything, if the site lost what it had (a new
@@ -1019,6 +1118,28 @@ function Sync.run(cfg)
     end
     state:saveSetting("no_cover", no_cover)
     result.covers = covers
+
+    -- Read-only card snapshots are separate from local statistics and sidecars.
+    -- The old complete cache survives network errors and a changing quote list.
+    if not data_err then
+        progress("Сохраняю статистику и цитаты Полки")
+        local ok, updated, shared_err = pcall(function()
+            return require("polka_shared").refresh(cfg, function(path, limit)
+                local chunks, bytes = {}, 0
+                local code = request(cfg, "GET", path, nil, nil, function(chunk)
+                    if chunk then
+                        bytes = bytes + #chunk
+                        if bytes > limit then return nil, "response_too_large" end
+                        chunks[#chunks + 1] = chunk
+                    end
+                    return 1
+                end, { 10, 25 })
+                return decode(table.concat(chunks)), code
+            end, result.card)
+        end)
+        result.shared_updated = ok and updated == true
+        result.shared_error = not ok and "cache_failed" or shared_err
+    end
 
     result.ok = not data_err
     result.error = data_err

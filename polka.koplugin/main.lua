@@ -22,6 +22,7 @@ toasts from stray touches, its own Wi‑Fi, restart and end-of-book screens)
 and calls the device «Полка» (patches/1-polka-brand.lua).
 ]]
 
+local Dev = require("polka_device")
 local ConfirmBox = require("ui/widget/confirmbox")
 local Device = require("device")
 local Dispatcher = require("dispatcher")
@@ -89,6 +90,8 @@ function Polka:init()
     if not ok then logger.err("Polka: site sync:", err) end
     ok, err = pcall(function() require("polka_quiet").install(self) end)
     if not ok then logger.err("Polka: quiet:", err) end
+    ok, err = pcall(function() require("polka_sleep").install() end)
+    if not ok then logger.err("Polka: sleep screen:", err) end
 
     if self.ui.document then
         -- Inside a book: reading like on a Kindle (status line, toolbar, «Aa»).
@@ -176,9 +179,32 @@ function Polka:onReaderReady()
     end
 end
 
+-- When the reader was last in the book (see Places.record).
+function Polka:onPageUpdate()
+    if self.ui and self.ui.document then require("polka_places").moved(self.ui) end
+end
+Polka.onPosUpdate = Polka.onPageUpdate
+
+-- The cover is closed with the book open: the place is noted now (it is sent by the
+-- next sync, also one that starts with the book still open), not only when the book
+-- is closed.
+function Polka:onSuspend()
+    pcall(Web.onSuspend)
+    if self.ui and self.ui.document then
+        pcall(require("polka_places").record, self.ui)
+    end
+    pcall(function() require("polka_room").onSuspend() end)
+end
+
+function Polka:onResume()
+    pcall(Web.onResume)
+    pcall(function() require("polka_room").onResume() end)
+end
+
 -- The book is being closed: take the toolbar or the «Aa» panel with it.
 -- (By CloseWidget time ui.document is already gone, so test self.reader.)
 function Polka:onCloseDocument()
+    pcall(function() require("polka_room").stop() end)
     if self.reader then self.reader:onClose() end
     if self.ui and self.ui.document then
         local ok, err = pcall(require("polka_places").record, self.ui)
@@ -327,6 +353,19 @@ function Polka:addToMainMenu(menu_items)
                     callback = function(touchmenu_instance)
                         if touchmenu_instance then touchmenu_instance:closeMenu() end
                         UIManager:nextTick(function() self:onPolkaShow("home") end)
+                    end,
+                },
+                {
+                    text_func = function()
+                        local Room = require("polka_room")
+                        return Room.active() and ("Читальный зал: " .. Room.leftText() .. " · остановить")
+                            or string.format("Читальный зал: %d минут тишины", Room.MINUTES)
+                    end,
+                    help_text = Dev.t("Таймер тихого чтения. Считает только время, когда Kindle не спит. В конце Полка скажет, сколько страниц вы прочитали, и поставит отметку на этот день."),
+                    callback = function(touchmenu_instance)
+                        local Room = require("polka_room")
+                        if touchmenu_instance then touchmenu_instance:closeMenu() end
+                        if Room.active() then Room.stop() else Room.start(self.ui) end
                     end,
                 },
                 {

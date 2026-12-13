@@ -18,6 +18,7 @@ The shelf keeps a small hidden index (.polka_instapaper.lua): which file is
 which article, and what was already sent back.
 ]]
 
+local Dev = require("polka_device")
 local ButtonDialog = require("ui/widget/buttondialog")
 local ConfirmBox = require("ui/widget/confirmbox")
 local HorizontalGroup = require("ui/widget/horizontalgroup")
@@ -119,7 +120,7 @@ local function apiError(code, body)
     if type(code) ~= "number" then
         logger.warn("Polka: Instapaper: network error:", code)
         local kind = require("polka_net").errorKind(code)
-        if kind == "clock" then return "Не удалось проверить Instapaper. Проверьте дату и время на Kindle." end
+        if kind == "clock" then return Dev.t("Не удалось проверить Instapaper. Проверьте дату и время на Kindle.") end
         if kind == "timeout" then return "Instapaper не отвечает. Попробуйте ещё раз." end
         return "Нет связи с Instapaper. Проверьте Wi‑Fi."
     end
@@ -285,7 +286,7 @@ function Instapaper.download(acc, it, s)
     local closed = f:close()
     if not wrote or not closed then
         os.remove(part)
-        return nil, "Не хватает места на Kindle — статья не сохранилась."
+        return nil, Dev.t("Не хватает места на Kindle — статья не сохранилась.")
     end
     if name then os.remove(path) end
     if not os.rename(part, path) then
@@ -515,7 +516,7 @@ $("go").onclick=function(){
 </script></body></html>]]
 
 local function phonePage()
-    return (PAGE:gsub("__CREATE__", Instapaper.CREATE_URL))
+    return Dev.t((PAGE:gsub("__CREATE__", Instapaper.CREATE_URL)))
 end
 
 local function phoneForm(shell)
@@ -534,7 +535,7 @@ local function phoneForm(shell)
             return 200, false, err
         end
         UIManager:nextTick(function() connected(shell) end)
-        return 200, true, "Готово: Kindle подключён к Instapaper. Страницу можно закрыть."
+        return 200, true, Dev.t("Готово: Kindle подключён к Instapaper. Страницу можно закрыть.")
     end
 end
 
@@ -588,7 +589,7 @@ local function setupView(shell, W, H)
     add(UI.vgap(UI.px(20)))
     add(step(cw, 2, VerticalGroup:new{
         align = "left",
-        UI.para{ text = "Перенесите ключи и логин Instapaper на Kindle — удобнее всего с телефона:", size = 15, width = text_w },
+        UI.para{ text = Dev.t("Перенесите ключи и логин Instapaper на Kindle — удобнее всего с телефона:"), size = 15, width = text_w },
         UI.vgap(UI.px(12)),
         HorizontalGroup:new{
             align = "center",
@@ -601,7 +602,7 @@ local function setupView(shell, W, H)
         },
     }))
     add(UI.vgap(UI.px(20)))
-    add(UI.para{ text = "Пароль на Kindle не хранится: он нужен один раз, чтобы получить доступ.", size = 13,
+    add(UI.para{ text = Dev.t("Пароль на Kindle не хранится: он нужен один раз, чтобы получить доступ."), size = 13,
                  color = UI.C.text3, width = cw })
     return UI.pad(vg, { left = M, right = M })
 end
@@ -623,7 +624,7 @@ local function phoneView(shell, W, H)
     local ip = Transfer.localIP()
     if not ip then
         Transfer.stop()
-        add(UI.para{ text = "Нужен Wi‑Fi: Kindle и телефон должны быть в одной сети.", size = 17, width = cw, color = UI.C.text2 })
+        add(UI.para{ text = Dev.t("Нужен Wi‑Fi: Kindle и телефон должны быть в одной сети."), size = 17, width = cw, color = UI.C.text2 })
         add(UI.vgap(UI.px(22)))
         local Wifi = require("polka_wifi")
         add(button(Wifi.connecting and "Подключаюсь…" or "Включить Wi‑Fi", true, function()
@@ -659,7 +660,7 @@ local function phoneView(shell, W, H)
     if st.phone_error then
         add(UI.para{ text = st.phone_error, size = 16, width = cw })
         add(UI.vgap(UI.px(6)))
-        add(UI.para{ text = "Исправьте на телефоне и нажмите «Подключить Kindle» ещё раз.", size = 14, color = UI.C.text3, width = cw })
+        add(UI.para{ text = Dev.t("Исправьте на телефоне и нажмите «Подключить Kindle» ещё раз."), size = 14, color = UI.C.text3, width = cw })
     else
         add(UI.para{ text = "Жду ключи…", size = 16, color = UI.C.text2, width = cw })
     end
@@ -679,7 +680,7 @@ local function articleRow(shell, it, cw, s, dir)
         elseif (f.percent or 0) > 0 then
             status = UI.percent(f.percent)
         else
-            status = "на Kindle"
+            status = Dev.t("на Kindle")
         end
     end
     local text_w = cw - UI.px(120)

@@ -15,6 +15,7 @@ written as ".name.part" and renamed when complete; names are cleaned and
 never leave the books folder; only formats the library shows are accepted.
 ]]
 
+local Dev = require("polka_device")
 local HorizontalGroup = require("ui/widget/horizontalgroup")
 local UIManager = require("ui/uimanager")
 local VerticalGroup = require("ui/widget/verticalgroup")
@@ -205,7 +206,8 @@ local function page()
             name == last and " selected" or "", htmlEscape(name))
     end
     local values = { __OPTIONS__ = table.concat(opts), __PICK__ = PICK, __MAX__ = tostring(MAX_SIZE) }
-    return (PAGE:gsub("__[A-Z]+__", function(key) return values[key] end))
+    -- the page's own words about the reader («на Kindle ✓») name this one
+    return Dev.t((PAGE:gsub("__[A-Z]+__", function(key) return values[key] end)))
 end
 
 local WRONG = [[<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -244,7 +246,7 @@ local function refuse(c, code, message, len, expect)
     if c.remaining <= 0 then reply(c, data) end
 end
 
-local NO_SPACE = "на Kindle не хватает места"
+local NO_SPACE = Dev.t("на Kindle не хватает места")
 
 local function onUploadComplete(c)
     local closed = c.file:close()
@@ -336,7 +338,7 @@ local function finishForm(c)
     local ok, code, success, message = pcall(c.handler, fields)
     if not ok then
         logger.warn("Polka: transfer form:", code)
-        return reply(c, jsonResponse(500, false, "ошибка на Kindle"))
+        return reply(c, jsonResponse(500, false, Dev.t("ошибка на Kindle")))
     end
     reply(c, jsonResponse(code or 200, success, message))
 end
@@ -585,7 +587,7 @@ function Transfer.build(shell, W, H)
     local ip = Transfer.localIP()
     if not ip then
         Transfer.stop()
-        add(UI.para{ text = "Нужен Wi‑Fi: Kindle и телефон (или компьютер) должны быть в одной сети.",
+        add(UI.para{ text = Dev.t("Нужен Wi‑Fi: Kindle и телефон (или компьютер) должны быть в одной сети."),
                      size = 17, width = cw, color = UI.C.text2 })
         add(UI.vgap(UI.px(22)))
         local Wifi = require("polka_wifi")

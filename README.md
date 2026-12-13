@@ -1,6 +1,6 @@
 # Полка
 
-Спокойная оболочка для KOReader на Kindle с джейлбрейком: всё как на
+Спокойная оболочка для KOReader — на Kindle с джейлбрейком, Kobo, PocketBook и Android: всё как на
 Kindle, только по-русски и без лишнего.
 
 - **Главная** — книга, которую вы читаете, и полки.
@@ -29,6 +29,29 @@ Kindle, только по-русски и без лишнего.
 3. Запустите KOReader — откроется Полка.
 
 Дальше Полка обновляется сама. Проверена на KOReader 2026.07.1.
+
+### Kobo, PocketBook, Android
+
+Полка — плагин KOReader, а KOReader работает не только на Kindle. Взламывать
+ничего не нужно, нужен сенсорный экран.
+
+1. Поставьте KOReader по инструкции для своей модели:
+   [Kobo](https://github.com/koreader/koreader/wiki/Installation-on-Kobo-devices),
+   [PocketBook](https://github.com/koreader/koreader/wiki/Installation-on-PocketBook-devices),
+   [Android](https://github.com/koreader/koreader/wiki/Installation-on-Android-devices).
+2. Положите папку `polka.koplugin` в папку плагинов KOReader:
+   - Kobo — `.adds/koreader/plugins/`;
+   - PocketBook — `applications/koreader/plugins/`;
+   - Android — `koreader/plugins/` во внутренней памяти (создайте папку `plugins`, если её нет).
+3. Перезапустите KOReader — откроется Полка.
+
+На этих устройствах Полка называет читалку её именем («на Kobo»), а сайт
+показывает модель («Kobo Clara 2e»). Режим «как на Kindle» — это вид страницы,
+он работает везде. Значок «Полка на экране Kindle» есть только на Kindle.
+Wi‑Fi на Kobo, PocketBook и Android включается обычным диалогом KOReader.
+
+Проверено тестами на компьютере; на самих Kobo, PocketBook и Android Полку
+ещё никто не запускал — если что-то не так, напишите.
 
 ## Сайт
 

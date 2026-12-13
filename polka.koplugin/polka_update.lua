@@ -19,6 +19,7 @@ Any failure before the restart leaves everything as it was and says so,
 quietly, in the sheet.
 ]]
 
+local Dev = require("polka_device")
 local DataStorage = require("datastorage")
 local UIManager = require("ui/uimanager")
 local ffiutil = require("ffi/util")
@@ -210,7 +211,7 @@ local function prepare(release, work)
     end
     local code, _, net_err = Net.request{ url = release.url, method = "GET", sink = sink, timeouts = { 20, 300 } }
     f:close()
-    if write_err then return { error = "не хватает места на Kindle" } end
+    if write_err then return { error = Dev.t("не хватает места на Kindle") } end
     if not code and Net.errorKind(net_err) == "clock" then return { error = "clock" } end
     if code ~= 200 then return { error = "не удалось скачать" } end
     if release.size and size ~= release.size then return { error = "файл скачался не целиком" } end

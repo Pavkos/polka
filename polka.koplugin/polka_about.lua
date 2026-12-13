@@ -90,7 +90,7 @@ function About.buildPage(shell, id, W, H)
         UI.vgap(UI.px(8)),
         UI.text{ text = "Полка " .. Update.short(Update.current()), family = "serif_bold", size = 38 },
         UI.vgap(UI.px(8)),
-        UI.text{ text = "Оболочка для KOReader на Kindle", size = 16, color = UI.C.text2 },
+        UI.text{ text = require("polka_device").isKindle() and "Оболочка для KOReader на Kindle" or "Оболочка для KOReader", size = 16, color = UI.C.text2 },
     }
     add(UI.vgap(UI.px(34)))
     add(UI.center(W, nil, head))

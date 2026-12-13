@@ -353,7 +353,13 @@ function Aa:build()
     else
         add(weight_group)
     end
-    add(UI.vgap(UI.px(18)))
+    add(UI.vgap(UI.px(10)))
+    local classic = reader:classicBookStyle()
+    add(UI.tap(UI.pad(UI.text{ text = classic and "Классический вид включён" or "Классический вид для этой книги  ›",
+        size = 14, color = classic and UI.C.text3 or UI.C.ink, max_width = cw },
+        { top = UI.px(4), bottom = UI.px(12) }), function()
+            if not classic then self:apply(function() reader:useClassicBookStyle() end) end
+        end))
 
     self.sheet = FrameContainer:new{
         background = UI.C.paper,

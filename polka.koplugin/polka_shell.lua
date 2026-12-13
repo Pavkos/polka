@@ -427,7 +427,9 @@ function Shell:leaveView()
         if mod and mod.leavePage then guard("page leave", mod.leavePage, self, self.page.id) end
         return
     end
-    if self.tab == "stats" then
+    if self.tab == "library" then
+        self.lib._order = nil
+    elseif self.tab == "stats" then
         guard("stats leave", StatsPage.leave, self)
     elseif self.tab == "tools" then
         guard("tools leave", Tools.leave, self)

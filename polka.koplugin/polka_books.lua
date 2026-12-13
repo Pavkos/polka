@@ -2,7 +2,7 @@
 --[[--
 Polka: library data.
 
-Scans the books folder (top-level folders become shelves), and merges what
+Scans the books folder (two folder levels become shelves and sub-shelves), and merges what
 KOReader already knows about each book: metadata and covers from the
 CoverBrowser cache, progress and status from the book's sidecar, and
 reading history. Nothing here writes to the books themselves.
@@ -25,7 +25,8 @@ if not ok_bl then BookList = nil end
 local Books = {
     records = nil,      -- array of book records from the last scan
     by_path = {},       -- path -> record
-    shelves = nil,      -- array of { name, count, label }
+    shelves = nil,      -- top-level array of { name, count, label }
+    subshelves = {},   -- parent name -> second-level shelves
     root = nil,
     meta = nil,         -- path -> { title, authors, has_cover }
     cover_cache = {},   -- "path|WxH" -> bb or false
@@ -170,7 +171,7 @@ function Books:scan()
         return self.records
     end
     local records, by_path = {}, {}
-    local counts, order = {}, {}
+    local counts, order, children = {}, {}, {}
     local dirs = {}
 
     local function walk(dir, mtime, shelf, depth)
@@ -183,7 +184,10 @@ function Books:scan()
                 local attr = lfs.attributes(path)
                 if attr and attr.mode == "directory" then
                     if depth < 6 and not name:match("%.sdr$") and not SKIP_DIRS[name:lower()] then
-                        walk(path, attr.modification, shelf or name, depth + 1)
+                        local next_shelf = shelf
+                        if depth == 0 then next_shelf = name
+                        elseif depth == 1 then next_shelf = shelf .. "/" .. name end
+                        walk(path, attr.modification, next_shelf, depth + 1)
                     end
                 elseif attr and attr.mode == "file" and isBookFile(name, path) then
                     local rec = {
@@ -192,7 +196,11 @@ function Books:scan()
                     }
                     records[#records + 1] = rec
                     by_path[path] = rec
-                    local key = shelf or ""
+                    local key = shelf and shelf:match("^[^/]+") or ""
+                    if shelf and shelf:find("/", 1, true) then
+                        children[key] = children[key] or {}
+                        children[key][shelf] = (children[key][shelf] or 0) + 1
+                    end
                     if not counts[key] then
                         counts[key] = 0
                         order[#order + 1] = key
@@ -214,10 +222,25 @@ function Books:scan()
     end
     table.sort(shelves, function(a, b)
         if (a.name == nil) ~= (b.name == nil) then return a.name ~= nil end
-        return sortKey(a.label) < sortKey(b.label)
+        local ka, kb = sortKey(a.label), sortKey(b.label)
+        if ka ~= kb then return ka < kb end
+        return (a.name or "") < (b.name or "")
     end)
 
-    self.records, self.by_path, self.shelves = records, by_path, shelves
+    local subshelves = {}
+    for parent, entries in pairs(children) do
+        local list = {}
+        for name, count in pairs(entries) do
+            list[#list + 1] = { name = name, label = name:match("^[^/]+/(.+)$"), count = count }
+        end
+        table.sort(list, function(a, b)
+            local ka, kb = sortKey(a.label), sortKey(b.label)
+            if ka ~= kb then return ka < kb end
+            return a.name < b.name
+        end)
+        subshelves[parent] = list
+    end
+    self.records, self.by_path, self.shelves, self.subshelves = records, by_path, shelves, subshelves
     self._scan_root, self._dirs = root, dirs
     self:loadMeta()
     self:loadHistory()
@@ -386,11 +409,20 @@ Books.SORTS = {
     { id = "progress", label = "Прогресс" },
 }
 
+function Books.shelfParent(shelf)
+    return type(shelf) == "string" and shelf ~= "*" and shelf:match("^[^/]+") or nil
+end
+
+function Books:childShelves(shelf)
+    return self.subshelves[Books.shelfParent(shelf)] or {}
+end
+
 function Books:list(shelf, sort_id, query)
     local out = {}
     local q = query and query ~= "" and sortKey(query) or nil
     for _, rec in ipairs(self.records or {}) do
-        if shelf == nil or shelf == "*" or rec.shelf == shelf or (shelf == "" and rec.shelf == nil) then
+        if shelf == nil or shelf == "*" or rec.shelf == shelf or (shelf == "" and rec.shelf == nil)
+                or (shelf ~= "" and rec.shelf and rec.shelf:sub(1, #shelf + 1) == shelf .. "/") then
             self:brief(rec)
             if not q or rec.key_title:find(q, 1, true) or rec.key_author:find(q, 1, true)
                     or rec.key_name:find(q, 1, true) then
@@ -426,13 +458,30 @@ function Books:list(shelf, sort_id, query)
     else -- recent: read books by last opening, then the rest by date added
         table.sort(out, function(a, b)
             local ta, tb = a.last_read, b.last_read
-            if ta and tb then return ta > tb end
+            if ta and tb then
+                if ta ~= tb then return ta > tb end
+                return byTitle(a, b) -- equal timestamps still need a total, deterministic order
+            end
             if ta or tb then return ta ~= nil end
             if a.mtime ~= b.mtime then return a.mtime > b.mtime end
             return byTitle(a, b)
         end)
     end
     return out
+end
+
+-- One browsing visit keeps its order, even when cover extraction discovers a
+-- different metadata title. Covers/captions refresh in place; re-entering the
+-- library, changing its filters, or rescanning files creates a fresh ordering.
+function Books:libraryList(view)
+    local order = view._order
+    if not order or order.records ~= self.records or order.shelf ~= view.shelf
+            or order.sort ~= view.sort or order.query ~= view.query then
+        order = { records = self.records, shelf = view.shelf, sort = view.sort, query = view.query,
+                  items = self:list(view.shelf, view.sort, view.query) }
+        view._order = order
+    end
+    return order.items
 end
 
 -- What the book's sidecar says about its status, when it was last set (for

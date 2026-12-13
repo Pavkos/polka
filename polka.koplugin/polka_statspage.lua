@@ -12,6 +12,7 @@ New stamps and badges are marked only here (a dot on the switch, "новый"
 under a badge) and count as seen once their view is left.
 ]]
 
+local Dev = require("polka_device")
 local Geom = require("ui/geometry")
 local HorizontalGroup = require("ui/widget/horizontalgroup")
 local OverlapGroup = require("ui/widget/overlapgroup")
@@ -25,6 +26,7 @@ local A = require("polka_achievements")
 local Art = require("polka_art")
 local Books = require("polka_books")
 local Stats = require("polka_stats")
+local Shared = require("polka_shared")
 local UI = require("polka_ui")
 
 local StatsPage = {}
@@ -52,6 +54,9 @@ function StatsPage.editGoal(shell)
         cancel_text = "Отмена",
         callback = function(spin)
             G_reader_settings:saveSetting("polka_goal", spin.value)
+            -- When it changed here: the card keeps the newest goal of all its devices.
+            local previous = tonumber(G_reader_settings:readSetting("polka_goal_t")) or 0
+            G_reader_settings:saveSetting("polka_goal_t", math.max(os.time(), previous + 1))
             shell:refresh("ui")
         end,
     })
@@ -406,7 +411,8 @@ local function overview(shell, s, model, cw, H)
     add(heatmap(s, cw))
 
     add(UI.vgap(UI.px(18)))
-    add(header(cw, "Рекорды за год", string.format("всего %s · %s стр.", UI.duration(s.total_secs, true), UI.number(s.total_pages))))
+    -- The year's pages here; the totals of all time are in «Формуляр».
+    add(header(cw, "Рекорды за год", string.format("%s стр. за год", UI.number(s.heat.pages or 0))))
     add(UI.vgap(UI.px(8)))
     local col_w = floor(cw / 3)
     add(HorizontalGroup:new{
@@ -711,12 +717,92 @@ local function badges(shell, model, cw, H)
     return vg
 end
 
+-- A shared snapshot is its own view, never added to this Kindle's local stats.
+local function scopeSwitch(shell, cw)
+    local row = HorizontalGroup:new{ align = "center" }
+    for _, item in ipairs({ {"local", Dev.t("Этот Kindle")}, {"shared", "Вся Полка"} }) do
+        local id, label = item[1], item[2]
+        local active = (shell.stats_scope or "local") == id
+        table.insert(row, UI.tap(UI.center(floor(cw / 2), UI.px(36), UI.text{
+            text = label, size = 15, family = active and "sans_bold" or "sans",
+            color = active and UI.C.ink or UI.C.text3 }), function()
+                if (shell.stats_scope or "local") ~= id then
+                    StatsPage.leave(shell)
+                    shell.stats_scope = id
+                    shell._ach_model = nil
+                    shell:refresh("ui")
+                end
+            end))
+    end
+    return row
+end
+
+local function sharedOverview(shell, cw, H)
+    local snapshot = Shared.load()
+    local vg = VerticalGroup:new{ align = "left" }
+    local function add(w) table.insert(vg, w) end
+    add(UI.vgap(UI.px(12)))
+    if not snapshot then
+        add(UI.para{ text = "Чтение на всех устройствах", family = "serif_bold", size = 24, width = cw })
+        add(UI.vgap(UI.px(14)))
+        add(UI.para{ text = "Подключите читательский билет и обновите Полку. Статистика сохранится здесь и будет доступна без Wi‑Fi.",
+            size = 17, width = cw, color = UI.C.text2 })
+    else
+        local r = snapshot.reading
+        add(UI.text{ text = "По читательскому билету · все устройства", size = 14, color = UI.C.text2, max_width = cw })
+        add(UI.vgap(UI.px(18)))
+        local col = floor(cw / 3)
+        add(HorizontalGroup:new{ align = "top",
+            bigNumber(UI.duration(r.today_seconds or 0, false), "сегодня", col),
+            bigNumber(tostring(r.streak or 0), "дней подряд", col),
+            bigNumber(tostring(r.finished_year or 0), "книг за год", cw - 2 * col) })
+        add(UI.vgap(UI.px(24)))
+        add(header(cw, "Последний месяц", "31 день"))
+        add(UI.vgap(UI.px(14)))
+        local chart_h = math.min(UI.px(100), math.max(UI.px(40), floor(H * 0.14)))
+        local max_secs, days = 1800, snapshot.days
+        for _, d in ipairs(days) do max_secs = math.max(max_secs, tonumber(d.seconds) or 0) end
+        add(UI.canvas(cw, chart_h, function(bb, x, y)
+            for i, d in ipairs(days) do
+                local left = floor((i - 1) * cw / 31)
+                local width = math.max(1, floor(i * cw / 31) - left - UI.px(2))
+                local height = math.max(1, floor(chart_h * (tonumber(d.seconds) or 0) / max_secs))
+                bb:paintRect(x + left, y + chart_h - height, width, height, i == #days and UI.C.ink or UI.C.mid)
+            end
+        end))
+        add(UI.vgap(UI.px(8)))
+        add(UI.split(cw, UI.text{ text = days[1] and days[1].date or "", size = 12, color = UI.C.text3 },
+            UI.text{ text = days[#days] and days[#days].date or "", size = 12, color = UI.C.text3 }))
+        add(UI.vgap(UI.px(18)))
+        add(header(cw, "За неделю · всего", UI.duration(r.week_seconds or 0, false) .. " · " .. UI.duration(r.total_seconds or 0, false)))
+        add(UI.vgap(UI.px(10)))
+        add(header(cw, "Дней с чтением · книг завершено", tostring(r.days_read or 0) .. " · " .. tostring(r.finished_books or 0)))
+        add(UI.vgap(UI.px(10)))
+        add(UI.tap(header(cw, "Цитаты", tostring(r.quotes or 0) .. "  ›"), function() shell:openTool("quotes") end))
+        add(UI.vgap(UI.px(18)))
+        add(UI.text{ text = "Обновлено " .. os.date("%d.%m %H:%M", snapshot.time or 0), size = 12, color = UI.C.text3, max_width = cw })
+        add(UI.vgap(UI.px(4)))
+        add(UI.para{ text = Dev.t("По последней синхронизации. День с чтением — от одной минуты. Формуляр и значки доступны во вкладке «Этот Kindle»."),
+            size = 13, width = cw, color = UI.C.text3, max_lines = 3 })
+    end
+    add(UI.vgap(UI.px(14)))
+    add(UI.tap(UI.pill(UI.text{ text = "Обновить Полку", size = 15 }, { hpad = UI.px(14), vpad = UI.px(8) }),
+        function() require("polka_web").tap() end))
+    return vg
+end
+
 -- Build -----------------------------------------------------------------------------------
 
 function StatsPage.build(shell, W, H)
     local M = shell:margin()
     local cw = W - 2 * M
     local view = shell.stats_view or "overview"
+    if shell.stats_scope == "shared" then
+        shell._ach_model = nil
+        local switch = scopeSwitch(shell, cw)
+        return UI.pad(VerticalGroup:new{ align = "left", switch,
+            sharedOverview(shell, cw, H - switch:getSize().h) }, { left = M, right = M })
+    end
     local s = Stats.compute()
     local ok, model = pcall(A.compute, s)
     if not ok then
@@ -731,7 +817,8 @@ function StatsPage.build(shell, W, H)
         table.insert(vg, w)
         used = used + w:getSize().h
     end
-    add(UI.vgap(UI.px(12)))
+    add(scopeSwitch(shell, cw))
+    add(UI.vgap(UI.px(4)))
     add(segments(shell, cw, {
         card = model and A.unseenStamps(model) > 0,
         badges = model and A.unseenBadges(model) > 0,

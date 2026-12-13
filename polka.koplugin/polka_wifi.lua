@@ -15,6 +15,7 @@ is set to ask before turning Wi‑Fi on, the default) is replaced. Someone
 who chose "turn on without asking" or "ignore" in KOReader keeps that.
 ]]
 
+local Dev = require("polka_device")
 local Device = require("device")
 local Event = require("ui/event")
 local UIManager = require("ui/uimanager")
@@ -117,7 +118,7 @@ end
 local function failed(sheet, callback)
     sheet:update{
         title = "Не нашёл знакомую сеть",
-        body = "Рядом нет сети Wi‑Fi, к которой Kindle уже подключался.",
+        body = Dev.t("Рядом нет сети Wi‑Fi, к которой Kindle уже подключался."),
         status = false,
         on_dismiss = radioOff,
         buttons = {

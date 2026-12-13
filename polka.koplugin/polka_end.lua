@@ -175,6 +175,8 @@ function End:init()
         self.marked = true
     end
     self.secs, self.first = bookTime(ui)
+    local ok_id, id = pcall(function() return require("polka_places").bookId(ui) end)
+    self.book_id = ok_id and type(id) == "string" and id ~= "" and id or nil
     self.next = nextBook(self.path)
     self:build()
 end
@@ -270,7 +272,61 @@ function End:topBlock(W, cw)
         UI.text{ text = quiet, size = 14.5, color = UI.C.text2 },
         underlined,
     }, function() self:toggleStamp() end))
+    if self.marked and self.book_id then
+        add(UI.vgap(UI.px(20)))
+        add(self:markBlock(cw))
+    end
     return vg
+end
+
+-- The rating (five stars, a tap on each) and the line to oneself, cw wide.
+function End:markBlock(cw)
+    local Marks = require("polka_marks")
+    local mark = Marks.get(self.book_id)
+    local stars = HorizontalGroup:new{ align = "center" }
+    for n = 1, 5 do
+        local star = UI.center(UI.px(46), UI.px(44), UI.text{ text = (mark.rating or 0) >= n and "★" or "☆", size = 30 })
+        table.insert(stars, UI.tap(star, function()
+            Marks.rate(self.book_id, mark.rating ~= n and n or nil)
+            G_reader_settings:flush()
+            self:build()
+            UIManager:setDirty(self, "ui")
+        end))
+    end
+    local line_text = mark.line and ("«" .. mark.line .. "»") or "Строчка себе — Полка покажет её через год"
+    local line = UI.para{ text = line_text, family = mark.line and "serif" or "sans", size = mark.line and 17 or 14.5,
+                          color = mark.line and UI.C.ink or UI.C.text2, width = cw, align = "center", max_lines = 3 }
+    return VerticalGroup:new{
+        align = "center",
+        stars,
+        UI.vgap(UI.px(8)),
+        UI.tap(line, function() self:editLine() end),
+    }
+end
+
+function End:editLine()
+    local Marks = require("polka_marks")
+    local InputDialog = require("ui/widget/inputdialog")
+    local dialog
+    dialog = InputDialog:new{
+        title = "Строчка себе",
+        input = Marks.get(self.book_id).line or "",
+        input_hint = "Одна строчка о книге",
+        description = "Полка покажет её через год после того, как вы дочитали.",
+        buttons = { {
+            { text = "Отмена", id = "close", callback = function() UIManager:close(dialog) end },
+            { text = "Сохранить", is_enter_default = true, callback = function()
+                local text = dialog:getInputText()
+                UIManager:close(dialog)
+                Marks.write(self.book_id, text)
+                G_reader_settings:flush()
+                self:build()
+                UIManager:setDirty(self, "ui")
+            end },
+        } },
+    }
+    UIManager:show(dialog)
+    dialog:onShowKeyboard()
 end
 
 -- What to read next, and the shelves, bw wide.

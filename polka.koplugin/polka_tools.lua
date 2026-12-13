@@ -293,11 +293,14 @@ function Tools.uniquePath(dir, name)
     return string.format("%s/%s %d%s", dir, base, os.time(), ext)
 end
 
--- Names of the shelves (top-level folders with books).
+-- Names of the shelves and their second-level folders with books.
 function Tools.shelves()
     local out = {}
     for _, s in ipairs(Books.shelves or {}) do
-        if s.name then out[#out + 1] = s.name end
+        if s.name then
+            out[#out + 1] = s.name
+            for _, child in ipairs(Books:childShelves(s.name)) do out[#out + 1] = child.name end
+        end
     end
     return out
 end
@@ -306,13 +309,21 @@ end
 -- folder itself for "" ("Без полки"). Returns the folder and the shelf name used.
 function Tools.shelfDir(shelf)
     local root = (Books.root or Books.getRoot()):gsub("/+$", "")
-    shelf = Tools.cleanName(shelf)
-    if shelf == "" then return root, "" end
-    local dir = root .. "/" .. shelf
-    if lfs.attributes(dir, "mode") ~= "directory" then
-        if not lfs.mkdir(dir) then return root, "" end
+    local parts = {}
+    for part in tostring(shelf or ""):gsub("\\", "/"):gmatch("[^/]+") do
+        if part == "." or part == ".." then return root, "" end
+        part = Tools.cleanName(part)
+        if part == "" then return root, "" end
+        parts[#parts + 1] = part
+        if #parts == 2 then break end
     end
-    return dir, shelf
+    local dir = root
+    for _, part in ipairs(parts) do
+        dir = dir .. "/" .. part
+        if lfs.symlinkattributes and lfs.symlinkattributes(dir, "mode") == "link" then return root, "" end
+        if lfs.attributes(dir, "mode") ~= "directory" and not lfs.mkdir(dir) then return root, "" end
+    end
+    return dir, table.concat(parts, "/")
 end
 
 -- "Полка для книг": the shelves, "Без полки" and "Новая полка…".

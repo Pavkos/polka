@@ -10,6 +10,7 @@ swipes flip through the list. Deleting edits the book's sidecar the way
 KOReader's own annotation tools do (and flags it for KOReader to re-sort).
 ]]
 
+local Dev = require("polka_device")
 local ButtonDialog = require("ui/widget/buttondialog")
 local ConfirmBox = require("ui/widget/confirmbox")
 local InfoMessage = require("ui/widget/infomessage")
@@ -27,6 +28,7 @@ local Books = require("polka_books")
 local Tools = require("polka_tools")
 local UI = require("polka_ui")
 
+local Shared = require("polka_shared")
 local Quotes = {}
 
 local cache = nil -- { gen, list, books }
@@ -39,7 +41,8 @@ end
 -- Every quote from the reading history: { q, book }, newest first, and the
 -- books that have quotes: { path, title, authors, count }.
 function Quotes.all()
-    if cache and cache.gen == Books.generation then return cache.list, cache.books end
+    local shared = Shared.load()
+    if cache and cache.gen == Books.generation and cache.shared == shared then return cache.list, cache.books end
     local list, books = {}, {}
     for _, path in ipairs(Books.hist or {}) do
         local f = Books:finishInfo(path)
@@ -52,13 +55,14 @@ function Quotes.all()
             end
         end
     end
+    Shared.appendQuotes(list, books, shared)
     table.sort(list, function(a, b)
         if a.q.datetime ~= b.q.datetime then return a.q.datetime > b.q.datetime end
         if a.book.path ~= b.book.path then return a.book.path < b.book.path end
         return a.q.order < b.q.order
     end)
     table.sort(books, function(a, b) return Books.sortKey(a.title) < Books.sortKey(b.title) end)
-    cache = { gen = Books.generation, list = list, books = books }
+    cache = { gen = Books.generation, list = list, books = books, shared = shared }
     return list, books
 end
 
@@ -147,6 +151,7 @@ end
 -- shell is up), matched by its text, time and both ends. Returns true when
 -- it was there and is gone.
 function Quotes.delete(it)
+    if it.q.shared then return false end
     local removed = false
     local ok, err = pcall(function()
         local ds = DocSettings:open(it.book.path)
@@ -173,6 +178,10 @@ function Quotes.delete(it)
 end
 
 local function openInBook(shell, it)
+    if it.q.shared then
+        UIManager:show(InfoMessage:new{ text = "" .. Shared.sourceLabel(it.q) .. ". Точное место выделения доступно на исходном устройстве." })
+        return
+    end
     local plugin = shell.plugin
     if plugin and plugin.openAt then
         plugin.openAt(it.book.path, it.q.page, it.q.pos0)
@@ -182,6 +191,7 @@ local function openInBook(shell, it)
 end
 
 local function confirmDelete(shell, it)
+    if it.q.shared then return end
     if writtenIntoPDF(it.book.path) then
         UIManager:show(ConfirmBox:new{
             text = "Эта цитата записана и в сам PDF. Удалить её можно в книге: нажмите на выделение и выберите «Удалить».",
@@ -282,6 +292,7 @@ local function card(shell, it, cw, index, by_book)
         meta[#meta + 1] = it.book.title
         if it.book.authors and it.book.authors ~= "" then meta[#meta + 1] = it.book.authors end
     end
+    if it.q.shared then meta[#meta + 1] = Shared.sourceLabel(it.q) end
     local date = formatDate(it.q.datetime)
     if date then meta[#meta + 1] = date end
     table.insert(vg, UI.vgap(UI.px(6)))
@@ -296,10 +307,10 @@ local function card(shell, it, cw, index, by_book)
         local dialog
         dialog = ButtonDialog:new{
             buttons = {
-                {{ text = "Открыть в книге", callback = function() UIManager:close(dialog); openInBook(shell, it) end }},
+                {{ text = it.q.shared and "Об этой цитате" or "Открыть в книге", callback = function() UIManager:close(dialog); openInBook(shell, it) end }},
                 {{ text = "Копировать", callback = function() UIManager:close(dialog); copy(it) end },
                  { text = "QR-код", callback = function() UIManager:close(dialog); showQR(it) end }},
-                {{ text = "Удалить", callback = function() UIManager:close(dialog); confirmDelete(shell, it) end }},
+                not it.q.shared and {{ text = "Удалить", callback = function() UIManager:close(dialog); confirmDelete(shell, it) end }} or nil,
             },
         }
         UIManager:show(dialog)
@@ -320,7 +331,11 @@ local function listView(shell, W, H)
     end
     local count = (#list ~= #all) and string.format("%d из %d", #list, #all) or tostring(#all)
     add(Tools.header(shell, cw, "Цитаты", #all > 0 and UI.text{ text = count, size = 15, color = UI.C.text2 } or nil))
-    add(UI.vgap(UI.px(10)))
+    add(UI.vgap(UI.px(6)))
+    local snapshot = Shared.load()
+    add(UI.text{ text = snapshot and (Dev.t("Kindle и Полка · обновлено ") .. os.date("%d.%m %H:%M", snapshot.time or 0))
+        or Dev.t("На этом Kindle · общие цитаты появятся после синхронизации"), size = 12, color = UI.C.text3, max_width = cw })
+    add(UI.vgap(UI.px(6)))
 
     if #all == 0 then
         add(UI.vgap(UI.px(30)))
@@ -425,13 +440,13 @@ local function oneView(shell, W, H)
     add(UI.vgap(UI.px(16)))
 
     -- Bottom first: actions and the position, so the quote gets the rest.
-    local col_w = math.floor(cw / 4)
+    local col_w = math.floor(cw / (it.q.shared and 3 or 4))
     local actions = HorizontalGroup:new{
         align = "center",
-        actionButton(0xF02D, "Открыть", function() openInBook(shell, it) end, col_w),
+        actionButton(0xF02D, it.q.shared and "Источник" or "Открыть", function() openInBook(shell, it) end, col_w),
         actionButton(0xF0C5, "Копировать", function() copy(it) end, col_w),
         actionButton(0xF029, "QR-код", function() showQR(it) end, col_w),
-        actionButton(0xF014, "Удалить", function() confirmDelete(shell, it) end, cw - 3 * col_w),
+        not it.q.shared and actionButton(0xF014, "Удалить", function() confirmDelete(shell, it) end, cw - 3 * col_w) or nil,
     }
     local footer_h = UI.px(52)
     local source = VerticalGroup:new{
@@ -440,6 +455,7 @@ local function oneView(shell, W, H)
                  size = 15, color = UI.C.text2, max_width = cw },
         UI.text{ text = table.concat((function()
             local parts = {}
+            if it.q.shared then parts[#parts + 1] = Shared.sourceLabel(it.q) end
             if it.q.chapter then parts[#parts + 1] = it.q.chapter end
             local d = formatDate(it.q.datetime)
             if d then parts[#parts + 1] = d end

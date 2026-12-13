@@ -2,8 +2,8 @@
 --[[--
 Polka: Библиотека.
 
-A grid of covers, one shelf (top-level folder) at a time or everything at
-once. Shelf chips across the top, a sort switch and page arrows; swipe left
+A grid of covers, all books or a shelf and its second-level sub-shelves.
+Shelf chips across the top, a sort switch and page arrows; swipe left
 and right to turn pages.
 ]]
 
@@ -14,6 +14,7 @@ local VerticalGroup = require("ui/widget/verticalgroup")
 
 local Books = require("polka_books")
 local Covers = require("polka_covers")
+local Places = require("polka_places")
 local UI = require("polka_ui")
 
 local Library = {}
@@ -38,25 +39,25 @@ local function chip(text, active, cb)
     }), cb)
 end
 
-local function shelfDialog(shell)
+local function shelfDialog(shell, parent)
     local dialog
     local buttons = {}
     local function pick(name)
         UIManager:close(dialog)
-        shell:openLibrary{ shelf = name }
+        shell:openLibrary{ shelf = name, query = "" }
     end
     table.insert(buttons, {{
-        text = "Все книги" .. (shell.lib.shelf == "*" and "  ✓" or ""),
-        callback = function() pick("*") end,
+        text = (parent and "Вся полка" or "Все книги") .. (shell.lib.shelf == (parent or "*") and "  ✓" or ""),
+        callback = function() pick(parent or "*") end,
     }})
-    for _, s in ipairs(Books.shelves or {}) do
+    for _, s in ipairs(parent and Books:childShelves(parent) or Books.shelves or {}) do
         local id = s.name or ""
         table.insert(buttons, {{
             text = string.format("%s · %d%s", s.label, s.count, shell.lib.shelf == id and "  ✓" or ""),
             callback = function() pick(id) end,
         }})
     end
-    dialog = ButtonDialog:new{ title = "Полки", title_align = "center", buttons = buttons }
+    dialog = ButtonDialog:new{ title = parent or "Полки", title_align = "center", buttons = buttons }
     UIManager:show(dialog)
 end
 
@@ -78,22 +79,22 @@ local function sortDialog(shell)
 end
 
 -- Chips that fit on one line; overflow goes into "Ещё".
-local function chipsRow(shell, cw)
+local function chipsRow(shell, cw, parent)
     local gap = UI.px(8)
-    local current = shell.lib.shelf
-    local items = { { id = "*", label = "Все" } }
+    local current = parent and shell.lib.shelf or Books.shelfParent(shell.lib.shelf) or shell.lib.shelf
+    local items = { { id = parent or "*", label = parent and "Вся полка" or "Все" } }
     local active_item
-    for _, s in ipairs(Books.shelves or {}) do
+    for _, s in ipairs(parent and Books:childShelves(parent) or Books.shelves or {}) do
         local it = { id = s.name or "", label = s.label }
         if it.id == current then active_item = it end
         items[#items + 1] = it
     end
-    local more = chip("Ещё  ▾", false, function() shelfDialog(shell) end)
+    local more = chip("Ещё  ▾", false, function() shelfDialog(shell, parent) end)
     local more_w = more:getSize().w
     local function fit(list)
         local chips, used = {}, 0
         for i, it in ipairs(list) do
-            local c = chip(it.label, it.id == current, function() shell:openLibrary{ shelf = it.id } end)
+            local c = chip(it.label, it.id == current, function() shell:openLibrary{ shelf = it.id, query = "" } end)
             local w = c:getSize().w
             local need = used + (#chips > 0 and gap or 0) + w
             local rest = #list - i
@@ -147,9 +148,14 @@ function Library.build(shell, W, H)
 
     add(UI.vgap(UI.px(14)))
     add(chipsRow(shell, cw))
+    local parent = Books.shelfParent(shell.lib.shelf)
+    if parent and #Books:childShelves(parent) > 0 then
+        add(UI.vgap(UI.px(8)))
+        add(chipsRow(shell, cw, parent))
+    end
     add(UI.vgap(UI.px(12)))
 
-    local items = Books:list(shell.lib.shelf, shell.lib.sort, shell.lib.query)
+    local items = Books:libraryList(shell.lib)
     local sort_label = "Недавние"
     for _, s in ipairs(Books.SORTS) do
         if s.id == shell.lib.sort then sort_label = s.label end
@@ -169,21 +175,28 @@ function Library.build(shell, W, H)
 
     local lay = Library.layout(shell)
     local cols, rows = lay.cols, lay.rows
-    local gap_x = UI.px(16)
-    local gap_y = UI.px(16)
-    local footer_h = UI.px(52)
-    local cell_w = math.floor((cw - (cols - 1) * gap_x) / cols)
-    local title_face_h = UI.text{ text = "Ag", size = 14 }:getSize().h
-    local caption_h = UI.px(6) + UI.px(3) + UI.px(5) + title_face_h
-    local avail = H - used - footer_h
-    local cover_h = math.floor((avail - (rows - 1) * gap_y) / rows) - caption_h
-    cover_h = math.min(cover_h, math.floor(cell_w * 1.5))
-    local cover_w = math.min(cell_w, math.floor(cover_h / 1.5 + 0.5))
     local per_page = cols * rows
     local pages = math.max(1, math.ceil(#items / per_page))
     shell.lib.pages = pages
     if shell.lib.page > pages then shell.lib.page = pages end
     if shell.lib.page < 1 then shell.lib.page = 1 end
+    local first = (shell.lib.page - 1) * per_page + 1
+    local incoming, shared, has_shared = Places.displaySnapshot(), {}, false
+    for i = first, math.min(first + per_page - 1, #items) do
+        shared[i] = incoming(items[i])
+        if shared[i] then has_shared = true end
+    end
+    local origin_h = has_shared and UI.text{ text = "Ag", size = 11 }:getSize().h or 0
+    local gap_x = UI.px(16)
+    local gap_y = UI.px(16)
+    local footer_h = UI.px(52)
+    local cell_w = math.floor((cw - (cols - 1) * gap_x) / cols)
+    local title_face_h = UI.text{ text = "Ag", size = 14 }:getSize().h
+    local caption_h = UI.px(6) + UI.px(3) + UI.px(5) + title_face_h + origin_h
+    local avail = H - used - footer_h
+    local cover_h = math.floor((avail - (rows - 1) * gap_y) / rows) - caption_h
+    cover_h = math.min(cover_h, math.floor(cell_w * 1.5))
+    local cover_w = math.min(cell_w, math.floor(cover_h / 1.5 + 0.5))
 
     if #items == 0 then
         local msg
@@ -199,7 +212,6 @@ function Library.build(shell, W, H)
         return UI.pad(vg, { left = M, right = M })
     end
 
-    local first = (shell.lib.page - 1) * per_page + 1
     local grid = VerticalGroup:new{ align = "left" }
     for r = 1, rows do
         local row = HorizontalGroup:new{ align = "top" }
@@ -211,7 +223,10 @@ function Library.build(shell, W, H)
                 Books:info(rec) -- progress only for the books on this page
                 local fw = Covers.fittedWidth(rec, cover_w, cover_h)
                 local bar
-                if rec.status == "complete" then
+                local remote = shared[idx]
+                if remote then
+                    bar = UI.bar(fw, UI.px(3), remote.percent)
+                elseif rec.status == "complete" then
                     bar = UI.bar(fw, UI.px(3), 1, UI.C.mid)
                 elseif rec.percent and rec.percent > 0 then
                     bar = UI.bar(fw, UI.px(3), rec.percent)
@@ -226,6 +241,10 @@ function Library.build(shell, W, H)
                     UI.vgap(UI.px(5)),
                     UI.text{ text = rec.title or rec.name, size = 14, max_width = math.max(fw + UI.px(40), math.floor(cell_w * 0.9)) },
                 }
+                if has_shared then
+                    table.insert(cell, remote and UI.text{ text = Places.displayLabel(remote), size = 11,
+                        color = UI.C.text2, max_width = cell_w } or UI.vgap(origin_h))
+                end
                 cell = UI.tap(cell, function() shell:openBook(rec.path) end, function() shell:bookActions(rec) end)
             else
                 cell = UI.hgap(cell_w)
