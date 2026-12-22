@@ -5,7 +5,7 @@ Polka: updating itself.
 The site says which Polka is the newest (GET <site>/api/plugin/latest:
 version, url, sha256, size, notes). Polka asks quietly, at most once a day
 and only when Wi‑Fi is already on, and when «Проверить обновления» is
-tapped. A newer version shows in Настройки («Версия: 1.7 · есть 1.8»);
+tapped. A newer version shows as a dot by the gear and in Настройки («Версия: 1.7 · есть 1.8»);
 the sheet lists what is new, and «Обновить»:
 
   1. downloads the zip (in the background) and checks its size and SHA-256;
@@ -141,10 +141,10 @@ function Update.maybeCheck()
     if os.time() - (tonumber(state().checked) or 0) < DAY then return end
     Update.check(function(release)
         if release then
-            -- the «Версия» row shows it the next time Настройки is drawn
+            -- a dot by the gear, and the «Версия» row in Настройки
             local Shell = package.loaded["polka_shell"]
             local shell = Shell and Shell.current
-            if shell and shell.shown and shell.tab == "settings" and not shell.page then shell:refresh("ui") end
+            if shell and shell.shown and not shell.page then shell:refresh("ui") end
         end
     end)
 end

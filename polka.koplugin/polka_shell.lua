@@ -102,11 +102,23 @@ function Shell:tabsWidget()
         table.insert(tabs, UI.tap(UI.pad(col, { right = UI.px(17) }), function() self:switchTab(t.id) end))
     end
     local icon_size = UI.px(28)
-    local function iconButton(icon, active, cb, pad_right)
+    local function iconButton(icon, active, cb, pad_right, news)
+        local picture = IconWidget:new{ icon = icon, width = icon_size, height = icon_size }
+        if news then
+            picture = UI.OverlapGroup:new{
+                dimen = Geom:new{ w = icon_size, h = icon_size },
+                picture,
+                UI.canvas(icon_size, icon_size, function(bb, x, y, w)
+                    local r = UI.px(4)
+                    bb:paintCircle(x + w - r, y + r, r + UI.px(2), UI.C.paper)
+                    bb:paintCircle(x + w - r, y + r, r, UI.C.ink)
+                end),
+            }
+        end
         local col = VerticalGroup:new{
             align = "center",
             UI.vgap(UI.px(10)),
-            IconWidget:new{ icon = icon, width = icon_size, height = icon_size },
+            picture,
             UI.vgap(UI.px(7)),
             active and UI.hline(icon_size + UI.px(10), UI.C.ink, underline_h) or UI.vgap(underline_h),
         }
@@ -115,7 +127,9 @@ function Shell:tabsWidget()
     local icons = HorizontalGroup:new{
         align = "bottom",
         iconButton("appbar.search", false, function() self:search() end, UI.px(12)),
-        iconButton("appbar.settings", self.tab == "settings", function() self:switchTab("settings") end),
+        -- a dot: there is a newer Polka («Версия» in Настройки says which)
+        iconButton("appbar.settings", self.tab == "settings", function() self:switchTab("settings") end, nil,
+            require("polka_update").available() ~= nil),
     }
     -- Bottom-align both sides so the active underline sits on one line.
     local th, ih = tabs:getSize().h, icons:getSize().h
