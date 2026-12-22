@@ -8,7 +8,6 @@ opens О Полке, or the update when there is one). Everything else is one ta
 away under «Все настройки».
 ]]
 
-local ButtonDialog = require("ui/widget/buttondialog")
 local Device = require("device")
 local Event = require("ui/event")
 local NetworkMgr = require("ui/network/manager")
@@ -49,19 +48,11 @@ local GRID = {
 }
 
 local function choose(title, options, current, on_pick)
-    local dialog
-    local buttons = {}
+    local items = {}
     for _, o in ipairs(options) do
-        table.insert(buttons, {{
-            text = o.label .. (o.value == current and "  ✓" or ""),
-            callback = function()
-                UIManager:close(dialog)
-                on_pick(o.value)
-            end,
-        }})
+        items[#items + 1] = { text = o.label, on = o.value == current, callback = function() on_pick(o.value) end }
     end
-    dialog = ButtonDialog:new{ title = title, title_align = "center", buttons = buttons }
-    UIManager:show(dialog)
+    require("polka_sheet"):new{ title = title, choices = { { items = items } } }:show()
 end
 
 local function labelFor(options, value, fallback)

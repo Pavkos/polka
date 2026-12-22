@@ -373,26 +373,39 @@ end
 
 -- Apply a change: the book re-renders underneath, then the panel shows the new state.
 function Aa:layouts()
-    local reader, buttons, dialog = self.reader, {}
-    local function choice(text, apply)
-        buttons[#buttons + 1] = {{ text = text, callback = function()
-            UIManager:close(dialog)
-            self:apply(apply)
-        end }}
-    end
+    local reader = self.reader
+    local size_now, spacing_now = reader:fontSize(), reader:lineSpacing()
+    local h_now, t_now, b_now = reader:margins()
+    local presets = {}
     for i, label in ipairs({ "Плотно", "Обычно", "Крупно" }) do
         local size, spacing, m = ({18,22,30})[i], Aa.SPACING[i].value, Aa.MARGINS[i]
-        choice(label, function()
-            if reader:fontSize() ~= size then reader:setFontSize(size) end
-            if reader:lineSpacing() ~= spacing then reader:setLineSpacing(spacing) end
-            local h,t,b = reader:margins()
-            if h ~= m.h or t ~= m.t or b ~= m.b then reader:setMargins(m.h,m.t,m.b) end
-        end)
+        presets[i] = {
+            text = label,
+            on = size_now == size and spacing_now == spacing and h_now == m.h and t_now == m.t and b_now == m.b,
+            callback = function()
+                self:apply(function()
+                    if reader:fontSize() ~= size then reader:setFontSize(size) end
+                    if reader:lineSpacing() ~= spacing then reader:setLineSpacing(spacing) end
+                    local h,t,b = reader:margins()
+                    if h ~= m.h or t ~= m.t or b ~= m.b then reader:setMargins(m.h,m.t,m.b) end
+                end)
+            end,
+        }
     end
-    choice(reader:classicBookStyle() and "Классический вид  ✓" or "Классический вид для этой книги",
-        function() if not reader:classicBookStyle() then reader:useClassicBookStyle() end end)
-    dialog = require("ui/widget/buttondialog"):new{ title = "Оформление текста", buttons = buttons }
-    UIManager:show(dialog)
+    local classic = reader:classicBookStyle()
+    require("polka_sheet"):new{
+        title = "Оформление текста",
+        choices = {
+            { label = "Размер, интервал и поля", items = presets },
+            { label = "Стили и шрифты издателя", items = { {
+                text = classic and "Классический вид" or "Классический вид для этой книги",
+                on = classic,
+                callback = function()
+                    self:apply(function() if not reader:classicBookStyle() then reader:useClassicBookStyle() end end)
+                end,
+            } } },
+        },
+    }:show()
 end
 
 function Aa:apply(fn)

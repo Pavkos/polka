@@ -159,18 +159,26 @@ local function heroRow(shell, s, cw, finished)
 end
 
 local function comparison(cw, label, summary, seconds)
-    return UI.tap(header(cw, label .. "  ›", summary), function()
+    return UI.tap(header(cw, label, summary .. "  ›"), function()
         local r = Stats.periods(seconds)
         local function time(n)
             if n > 0 and n < 60 then return n .. " с" end
             return UI.duration(n, false)
         end
-        UIManager:show(require("ui/widget/infomessage"):new{ text = table.concat({
-            "Последние 7 дней   " .. time(r.week), "Предыдущие 7 дней   " .. time(r.previous),
-            "", "За 30 дней   " .. time(r.total), "Дней с чтением   " .. r.active,
-            "В среднем за день чтения   " .. time(r.average), "Лучший день   " .. time(r.best),
-            "", "День чтения засчитывается с одной минуты.",
-        }, "\n") })
+        require("polka_sheet"):new{
+            title = "7 и 30 дней",
+            rows = {
+                { "Последние 7 дней", time(r.week) },
+                { "Предыдущие 7 дней", time(r.previous) },
+                "-",
+                { "Последние 30 дней", time(r.total) },
+                { "Дней с чтением", tostring(r.active) },
+                { "В среднем за день чтения", time(r.average) },
+                { "Лучший день", time(r.best) },
+            },
+            small = "День чтения засчитывается с одной минуты.",
+            buttons = { { text = "Закрыть" } },
+        }:show()
     end)
 end
 
@@ -193,7 +201,8 @@ local function weekChart(s, cw, chart_h)
                 bb:paintRect(x, y + ch - h, w, h, d.is_today and UI.C.ink or UI.C.mid)
             end
         end)
-        local value = d.secs >= 60 and tostring(floor(d.secs / 60 + 0.5)) or (d.future and "" or "·")
+        -- whole minutes, as in «сегодня» above
+        local value = d.secs >= 60 and tostring(floor(d.secs / 60)) or (d.future and "" or "·")
         local col = VerticalGroup:new{
             align = "center",
             UI.text{ text = value, size = 12, color = d.is_today and UI.C.ink or UI.C.text3,
@@ -217,7 +226,7 @@ local function heatColor(secs)
     return UI.C.ink
 end
 
-local function heatmap(s, cw)
+local function heatmap(s, cw, no_legend)
     local weeks = s.heat.weeks
     local step = floor(cw / weeks)
     local gap = math.max(1, floor(step * 0.2))
@@ -262,6 +271,7 @@ local function heatmap(s, cw)
             m.text:free()
         end
     end
+    if no_legend then return VerticalGroup:new{ align = "left", labels, UI.vgap(UI.px(4)), canvas } end
     -- Legend.
     local legend = HorizontalGroup:new{ align = "center",
         UI.text{ text = "меньше", size = 11, color = UI.C.text3 }, UI.hgap(UI.px(6)) }
@@ -398,41 +408,50 @@ local function challengeStrip(ch, cw)
     return vg
 end
 
-local function overview(shell, s, model, cw, H)
-    if not s or (s.total_secs or 0) < 60 then return noStats(cw) end
+-- How the overview gives way on a short screen (600×800): less air first, then a lower chart,
+-- then no legend under the year.
+local FIT = {
+    { gap = 20, sub = 8, chart = 62 },
+    { gap = 14, sub = 6, chart = 50 },
+    { gap = 9, sub = 4, chart = 40, no_legend = true },
+}
+local fits = {} -- the step that fits a screen, so a repaint does not try them again
+
+local function overviewAt(fit, shell, s, model, cw)
     local vg = VerticalGroup:new{ align = "left" }
     local function add(w) table.insert(vg, w) end
     local finished = Books:finishedThisYear()
+    local gap, sub = UI.px(fit.gap), UI.px(fit.sub)
 
-    add(UI.vgap(UI.px(12)))
+    add(UI.vgap(math.min(gap, UI.px(12))))
     add(heroRow(shell, s, cw, finished))
     add(UI.vgap(UI.px(10)))
     add(UI.bar(cw, UI.px(4), math.min(1, finished / goal())))
 
-    add(UI.vgap(UI.px(20)))
+    add(UI.vgap(gap))
     add(comparison(cw, "Эта неделя", UI.duration(s.week_total) .. " · 7 и 30 дней", function(age)
         local d = s.raw.days[s.today_day - age]
         return d and d.secs or 0
     end))
-    add(UI.vgap(UI.px(8)))
-    add(weekChart(s, cw, UI.px(62)))
+    add(UI.vgap(sub))
+    add(weekChart(s, cw, UI.px(fit.chart)))
 
     local ch = model and model.challenge
     if ch then
-        add(UI.vgap(UI.px(20)))
+        add(UI.vgap(gap))
         add(challengeStrip(ch, cw))
     end
 
-    add(UI.vgap(UI.px(20)))
+    add(UI.vgap(gap))
     add(header(cw, "Последний год", string.format("%d %s с книгой · %s", s.heat.read_days,
         UI.plural(s.heat.read_days, "день", "дня", "дней"), UI.duration(s.heat.secs, true))))
-    add(UI.vgap(UI.px(8)))
-    add(heatmap(s, cw))
+    add(UI.vgap(sub))
+    add(heatmap(s, cw, fit.no_legend))
 
-    add(UI.vgap(UI.px(18)))
+    add(UI.vgap(math.min(gap, UI.px(18))))
     -- The year's pages here; the totals of all time are in «Формуляр».
     add(header(cw, "Рекорды за год", string.format("%s стр. за год", UI.number(s.heat.pages or 0))))
-    add(UI.vgap(UI.px(8)))
+    add(UI.vgap(sub))
     local col_w = floor(cw / 3)
     add(HorizontalGroup:new{
         align = "top",
@@ -441,6 +460,19 @@ local function overview(shell, s, model, cw, H)
         tile(string.format("≈ %d стр./ч", floor(s.pages_per_hour + 0.5)), "скорость за месяц", cw - 2 * col_w),
     })
     return vg
+end
+
+local function overview(shell, s, model, cw, H)
+    if not s or (s.total_secs or 0) < 60 then return noStats(cw) end
+    local screen = string.format("%dx%d%s", cw, H, model and model.challenge and "+" or "")
+    for i = fits[screen] or 1, #FIT do
+        local vg = overviewAt(FIT[i], shell, s, model, cw)
+        if i == #FIT or vg:getSize().h + UI.px(6) <= H then
+            fits[screen] = i
+            return vg
+        end
+        vg:free()
+    end
 end
 
 -- Формуляр -------------------------------------------------------------------------
@@ -790,8 +822,8 @@ local function sharedOverview(shell, cw, H)
             end
         end))
         add(UI.vgap(UI.px(8)))
-        add(UI.split(cw, UI.text{ text = days[1] and days[1].date or "", size = 12, color = UI.C.text3 },
-            UI.text{ text = days[#days] and days[#days].date or "", size = 12, color = UI.C.text3 }))
+        add(UI.split(cw, UI.text{ text = days[1] and dayLabel(days[1].date) or "", size = 12, color = UI.C.text3 },
+            UI.text{ text = days[#days] and dayLabel(days[#days].date) or "", size = 12, color = UI.C.text3 }))
         add(UI.vgap(UI.px(18)))
         add(comparison(cw, "Неделя · всего", UI.duration(r.week_seconds or 0, false) .. " · " .. UI.duration(r.total_seconds or 0, false),
             function(age) local d = days[#days - age]; return d and d.seconds or 0 end))
@@ -806,8 +838,13 @@ local function sharedOverview(shell, cw, H)
             size = 13, width = cw, color = UI.C.text3, max_lines = 3 })
     end
     add(UI.vgap(UI.px(14)))
-    add(UI.tap(UI.pill(UI.text{ text = "Обновить Полку", size = 15 }, { hpad = UI.px(14), vpad = UI.px(8) }),
-        function() require("polka_web").tap() end))
+    -- Without a card there is nothing to update from: connect one first.
+    local paired = require("polka_web").configured()
+    add(UI.tap(UI.pill(UI.text{ text = paired and "Обновить Полку" or "Подключить билет", size = 15 },
+        { hpad = UI.px(14), vpad = UI.px(8) }),
+        function()
+            if paired then require("polka_web").tap() else require("polka_site").open(shell) end
+        end))
     return vg
 end
 

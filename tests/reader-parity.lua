@@ -34,15 +34,26 @@ for _,name in ipairs({'ui/widget/container/bottomcontainer','ui/widget/container
  'ui/font','ui/widget/container/framecontainer','ui/geometry','ui/gesturerange','ui/widget/horizontalgroup',
  'ui/widget/textwidget','ui/widget/verticalgroup','polka_icons','polka_ui'}) do package.loaded[name]={} end
 package.loaded['ui/widget/container/inputcontainer']={extend=function(_,v) return v end}
-package.loaded['ui/widget/buttondialog']={new=function(_,v) return v end}
+-- The sheet with its chips: what is shown, and a tap on a chip closes it first.
+package.loaded['polka_sheet']={new=function(_,v) function v:show() ui.sheet=self end return v end}
+local function chips(title)
+    assert(ui.sheet.title==title)
+    local all={}
+    for _,g in ipairs(ui.sheet.choices) do for _,it in ipairs(g.items) do all[#all+1]=it end end
+    return all
+end
 local aa=require('polka_aa')
 aa.reader={fontSize=function()return 20 end,lineSpacing=function() return 100 end,margins=function()return 0,0,0 end,
  setFontSize=function(self,n) self.size=n end,setLineSpacing=function(self,n)self.space=n end,
  setMargins=function(self,h,t,b)self.h=h end,classicBookStyle=function()return false end,
  useClassicBookStyle=function(self)self.classic=true end}
 function aa:apply(fn)fn()end
-for i=1,4 do aa:layouts();ui.dialog.buttons[i][1].callback()
+for i=1,4 do aa:layouts();local all=chips('Оформление текста');assert(#all==4 and not all[i].on);all[i].callback()
  if i<=3 then assert(aa.reader.size==({18,22,30})[i] and aa.reader.h==({12,30,55})[i]) end
 end
 assert(aa.reader.classic)
-print('PASS KOReader status filters, shelves, search, invalidation, day ranges, layout choices')
+-- The layout the page has now is marked.
+aa.reader.fontSize=function()return 22 end;aa.reader.margins=function()return 30,22,12 end;aa.reader.classicBookStyle=function()return true end
+aa:layouts();local on={};for _,it in ipairs(chips('Оформление текста')) do if it.on then on[#on+1]=it.text end end
+assert(table.concat(on,'|')=='Обычно|Классический вид')
+print('PASS KOReader status filters, shelves, search, invalidation, day ranges, layout choices and marks')

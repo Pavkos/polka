@@ -92,7 +92,8 @@ end
 local factory={new=function(_,t)return widget(t)end};function factory:extend(t)return self end
 for _,name in ipairs({'ui/geometry','ui/widget/horizontalgroup','ui/widget/overlapgroup','ui/widget/spinwidget',
  'ui/widget/verticalgroup','ui/widget/widget'})do package.loaded[name]=factory end
-package.loaded.polka_achievements={compute=function()error('must not add local achievements')end}
+package.loaded.polka_achievements={compute=function()error('must not add local achievements')end,formatDate=function(k)return 'day '..k end}
+local paired=true;package.loaded.polka_web={configured=function()return paired end}
 package.loaded.polka_art={}
 package.loaded.polka_stats={compute=function()error('must not add local statistics')end}
 package.loaded.polka_ui={C={},px=function(n)return n end,duration=function(n)return tostring(n)..'sec'end,
@@ -104,5 +105,11 @@ local Page=require('polka_statspage')
 Page.build({stats_scope='shared',margin=function()return 20 end},600,800)
 local found=false;for _,t in ipairs(texts)do if tostring(t):find('300sec',1,true)then found=true end end
 check(found,'shared statistics displays exact cloud total with no local addition')
+local function shows(s)for _,t in ipairs(texts)do if t==s then return true end end return false end
+check(shows('Обновить Полку')and not shows('Подключить билет'),'with a card: update from it')
+for _,t in ipairs(texts)do check(not tostring(t):match('^%d%d%d%d%-%d%d%-%d%d$'),'no machine dates on the screen')end
+texts={};paired=false
+Page.build({stats_scope='shared',margin=function()return 20 end},600,800)
+check(shows('Подключить билет')and not shows('Обновить Полку'),'without a card: connect one, not a button that does nothing')
 os.remove(Shared.FILE);os.remove(Shared.FILE..'.tmp')
 print('shared cache: '..checks..' checks passed')

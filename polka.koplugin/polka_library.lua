@@ -39,7 +39,27 @@ local function chip(text, active, cb)
     }), cb)
 end
 
+-- More shelves than fit on a sheet of chips: KOReader's list, which scrolls.
+local SHEET_SHELVES = 24
+
 local function shelfDialog(shell, parent)
+    local shelves = parent and Books:childShelves(parent) or Books.shelves or {}
+    if #shelves <= SHEET_SHELVES then
+        local items = { {
+            text = parent and "Вся полка" or "Все книги",
+            on = shell.lib.shelf == (parent or "*"),
+            callback = function() shell:openLibrary{ shelf = parent or "*", query = "" } end,
+        } }
+        for _, s in ipairs(shelves) do
+            local id = s.name or ""
+            items[#items + 1] = {
+                text = string.format("%s · %d", s.label, s.count),
+                on = shell.lib.shelf == id,
+                callback = function() shell:openLibrary{ shelf = id, query = "" } end,
+            }
+        end
+        return require("polka_sheet"):new{ title = parent or "Полки", choices = { { items = items } } }:show()
+    end
     local dialog
     local buttons = {}
     local function pick(name)
@@ -50,7 +70,7 @@ local function shelfDialog(shell, parent)
         text = (parent and "Вся полка" or "Все книги") .. (shell.lib.shelf == (parent or "*") and "  ✓" or ""),
         callback = function() pick(parent or "*") end,
     }})
-    for _, s in ipairs(parent and Books:childShelves(parent) or Books.shelves or {}) do
+    for _, s in ipairs(shelves) do
         local id = s.name or ""
         table.insert(buttons, {{
             text = string.format("%s · %d%s", s.label, s.count, shell.lib.shelf == id and "  ✓" or ""),
@@ -62,31 +82,28 @@ local function shelfDialog(shell, parent)
 end
 
 local function sortDialog(shell)
-    local dialog
-    local buttons = {}
-    for i, f in ipairs(Books.FILTERS or {}) do
-        if i % 2 == 1 then buttons[#buttons + 1] = {} end
-        local id = f.id
-        table.insert(buttons[#buttons], {
-            text = f.label .. ((shell.lib.filter or "all") == id and "  ✓" or ""),
-            callback = function()
-                UIManager:close(dialog)
-                shell:openLibrary{ filter = id }
-            end,
-        })
+    local filters, sorts = {}, {}
+    for _, f in ipairs(Books.FILTERS or {}) do
+        filters[#filters + 1] = {
+            text = f.label,
+            on = (shell.lib.filter or "all") == f.id,
+            callback = function() shell:openLibrary{ filter = f.id } end,
+        }
     end
     for _, s in ipairs(Books.SORTS) do
-        table.insert(buttons, {{
-            text = s.label .. (shell.lib.sort == s.id and "  ✓" or ""),
+        sorts[#sorts + 1] = {
+            text = s.label,
+            on = shell.lib.sort == s.id,
             callback = function()
-                UIManager:close(dialog)
                 G_reader_settings:saveSetting("polka_sort", s.id)
                 shell:openLibrary{ sort = s.id }
             end,
-        }})
+        }
     end
-    dialog = ButtonDialog:new{ title = "Фильтр и сортировка", title_align = "center", buttons = buttons }
-    UIManager:show(dialog)
+    require("polka_sheet"):new{
+        title = "Фильтр и сортировка",
+        choices = { { label = "Показать", items = filters }, { label = "Порядок", items = sorts } },
+    }:show()
 end
 
 -- Chips that fit on one line; overflow goes into "Ещё".

@@ -11,6 +11,9 @@ the site, the place from another reader, and the like.
   Sheet:new{
       icon = "wifi", title = "Включить Wi‑Fi?", note = "у вас 1.7",
       body = "…", bullets = { "…" }, small = "…", big = "193 752", qr = "https://…",
+      rows = { { "Последние 7 дней", "2 ч" }, "-", … },   -- a label and its value; "-" is a rule
+      choices = { { label = "Порядок", items = { { text = "Автор", on = true, callback = fn }, … } } },
+                                      -- chips, the current ones filled; a tap closes the sheet
       lead = "Билет № 37",            -- a line just above `big`
       status = "Подключаюсь…",       -- replaces the buttons while something runs
       buttons = { { text = "Включить", primary = true, callback = fn }, { text = "Не сейчас", callback = fn } },
@@ -40,6 +43,8 @@ local Sheet = InputContainer:extend{
     note = nil,
     body = nil,
     bullets = nil,
+    rows = nil,
+    choices = nil,
     small = nil,
     lead = nil,
     big = nil,
@@ -97,6 +102,66 @@ local function buttonRow(buttons, cw, sheet)
         end))
     end
     return row
+end
+
+-- Chips in lines, as the shelves over the library.
+local function chipLines(items, cw, sheet)
+    local gap, hpad = UI.px(8), UI.px(14)
+    local lines = VerticalGroup:new{ align = "left" }
+    local line, used
+    for _, it in ipairs(items) do
+        local chip = UI.tap(UI.pill(UI.text{
+            text = it.text, size = 16, family = it.on and "sans_bold" or "sans",
+            color = it.on and UI.C.paper or UI.C.ink, max_width = cw - 2 * hpad - UI.px(4),
+        }, {
+            background = it.on and UI.C.ink or UI.C.paper, border_color = it.on and UI.C.ink or UI.C.mid,
+            hpad = hpad, vpad = UI.px(9), radius = UI.px(20),
+        }), function()
+            sheet:close()
+            if it.callback then it.callback(sheet) end
+        end)
+        local w = chip:getSize().w
+        if line and used + gap + w <= cw then
+            table.insert(line, UI.hgap(gap))
+            used = used + gap
+        else
+            if line then table.insert(lines, UI.vgap(UI.px(10))) end
+            line, used = HorizontalGroup:new{ align = "center" }, 0
+            table.insert(lines, line)
+        end
+        table.insert(line, chip)
+        used = used + w
+    end
+    return lines
+end
+
+local function choiceGroups(groups, cw, sheet)
+    local vg = VerticalGroup:new{ align = "left" }
+    for i, g in ipairs(groups) do
+        if i > 1 then table.insert(vg, UI.vgap(UI.px(18))) end
+        if g.label then
+            table.insert(vg, UI.text{ text = g.label, family = "sans_bold", size = 14, color = UI.C.text2 })
+            table.insert(vg, UI.vgap(UI.px(10)))
+        end
+        table.insert(vg, chipLines(g.items, cw, sheet))
+    end
+    return vg
+end
+
+local function rowLines(rows, cw)
+    local vg = VerticalGroup:new{ align = "left" }
+    for _, r in ipairs(rows) do
+        if r == "-" then
+            table.insert(vg, UI.vgap(UI.px(8)))
+            table.insert(vg, UI.hline(cw))
+            table.insert(vg, UI.vgap(UI.px(8)))
+        else
+            local value = UI.text{ text = r[2], size = 17, family = "sans_bold" }
+            local label = UI.text{ text = r[1], size = 17, max_width = cw - value:getSize().w - UI.px(16) }
+            table.insert(vg, UI.split(cw, label, value, UI.px(34)))
+        end
+    end
+    return vg
 end
 
 -- "482 913": digits set apart like on a printed card (letter-spacing), in a
@@ -202,6 +267,8 @@ function Sheet:build()
         end
         add(list)
     end
+    if self.rows then add(rowLines(self.rows, cw)) end
+    if self.choices then add(choiceGroups(self.choices, cw, self)) end
     if self.small then
         add(UI.para{ text = self.small, size = 14.5, color = UI.C.text2, width = cw, line_height = 0.3 })
     end
