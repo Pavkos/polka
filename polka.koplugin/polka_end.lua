@@ -125,6 +125,7 @@ local function nextHeading(path)
     local root = (Books.root or Books.getRoot()):gsub("/+$", "")
     local rel = path:sub(1, #root + 1) == root .. "/" and path:sub(#root + 2) or nil
     local shelf = rel and rel:match("^([^/]+)/")
+    if Books.isArticlePath(path) then return "Следующая статья" end
     if shelf then return string.format("Дальше на полке «%s»", shelf) end
     if rel then return "Дальше в библиотеке" end
     local dir = util.splitFilePathName(path):gsub("/$", "")
@@ -160,6 +161,7 @@ function End:init()
     }
     local ui = self.ui
     self.path = ui.document.file
+    self.article = Books.isArticlePath(self.path)
     local props = ui.doc_props or {}
     self.title = Books.tidy(props.display_title or props.title)
     if not self.title or self.title == "" then
@@ -221,9 +223,12 @@ local function stat(value, caption, w)
 end
 
 -- The stamp, the book and its numbers, centred in width cw (stamp area W wide).
-function End:topBlock(W, cw)
+-- `tight`, a share of the air between the lines: with it the title is smaller too, for a long
+-- one on a small screen.
+function End:topBlock(W, cw, tight)
     local vg = VerticalGroup:new{ align = "center" }
     local function add(w) table.insert(vg, w) end
+    local function gap(n) add(UI.vgap(UI.px(n * (tight or 1)))) end
     -- the stamp, tilted a little to the left; the page keeps its place when it is taken off
     local date = os.date("%d.%m.%Y")
     local summary = self.ui.doc_settings:readSetting("summary") or {}
@@ -235,14 +240,14 @@ function End:topBlock(W, cw)
         dimen = Geom:new{ w = W, h = box_h },
         self.marked and UI.center(W, box_h, stamp) or UI.vgap(box_h),
     })
-    add(UI.vgap(UI.px(22 + 10)))
-    add(UI.para{ text = self.title or "", family = "serif_bold", size = 34, width = cw, align = "center",
+    gap(22 + 10)
+    add(UI.para{ text = self.title or "", family = "serif_bold", size = tight and 26 or 34, width = cw, align = "center",
                  max_lines = 3, line_height = 0.15 })
     if self.authors and self.authors ~= "" then
-        add(UI.vgap(UI.px(10)))
+        gap(10)
         add(UI.text{ text = self.authors, size = 17, color = UI.C.text2, max_width = cw })
     end
-    add(UI.vgap(UI.px(10 + 22)))
+    gap(10 + 22)
 
     -- time in the book · days since its first page · the year's goal
     local col = math.floor(cw / 3)
@@ -251,14 +256,14 @@ function End:topBlock(W, cw)
     local days = daysSince(self.first)
     local row = HorizontalGroup:new{
         align = "top",
-        stat(self.secs and self.secs >= 60 and UI.duration(self.secs) or "—", "в книге", col),
+        stat(self.secs and self.secs >= 60 and UI.duration(self.secs) or "—", self.article and "в статье" or "в книге", col),
         stat(days and string.format("%d %s", days, UI.plural(days, "день", "дня", "дней")) or "—", "с первой страницы", col),
         stat(done and string.format("%d из %d", done, goal) or "—", "цель на год", cw - 2 * col),
     }
     add(UI.hline(cw))
-    add(UI.vgap(UI.px(18)))
+    gap(18)
     add(row)
-    add(UI.vgap(UI.px(18)))
+    gap(18)
     add(UI.hline(cw))
     add(UI.vgap(UI.px(10)))
     -- «Штамп уже в формуляре · Отменить»
@@ -273,7 +278,7 @@ function End:topBlock(W, cw)
         underlined,
     }, function() self:toggleStamp() end))
     if self.marked and self.book_id then
-        add(UI.vgap(UI.px(20)))
+        gap(20)
         add(self:markBlock(cw))
     end
     return vg
@@ -329,10 +334,10 @@ function End:editLine()
     dialog:onShowKeyboard()
 end
 
--- What to read next, and the shelves, bw wide.
-function End:bottomBlock(bw)
+-- What to read next, and the shelves, bw wide; `alone`: the shelves only.
+function End:bottomBlock(bw, alone)
     local bottom = VerticalGroup:new{ align = "left" }
-    if self.next then
+    if self.next and not alone then
         table.insert(bottom, UI.text{ text = nextHeading(self.next.path), size = 14, family = "sans_bold", max_width = bw })
         table.insert(bottom, UI.vgap(UI.px(14)))
         local cover_w, cover_h = UI.px(50), UI.px(72)
@@ -353,7 +358,7 @@ function End:bottomBlock(bw)
             }
         end
         local open = button("Открыть", true, nil, UI.px(44), function() self:openNext() end, 16)
-        local text_w = bw - cover_w - UI.px(16) - open:getSize().w - UI.px(16)
+        local text_w = math.max(UI.px(40), bw - cover_w - UI.px(16) - open:getSize().w - UI.px(16))
         local state
         if self.next.status == "reading" and self.next.percent and self.next.percent > 0 then
             state = UI.percent(self.next.percent)
@@ -390,32 +395,47 @@ function End:build()
         align = "center",
         Icons.widget("chev_left", UI.px(22), { stroke = math.max(2, UI.px(2)) }),
         UI.hgap(UI.px(4)),
-        UI.text{ text = "В книгу", size = 16 },
+        UI.text{ text = self.article and "В статью" or "В книгу", size = 16 },
     }, { left = UI.px(14), right = UI.px(24), top = UI.px(8), bottom = UI.px(8) }), function() self:close() end)
     table.insert(head, UI.left(W, back))
     local head_h = head:getSize().h
     local M = UI.px(32)
-    local top_gap, bottom_pad = UI.px(26 + 6), UI.px(30)
+    local bottom_pad = UI.px(30)
 
-    local top = self:topBlock(W, W - 2 * UI.px(40))
-    local bottom = self:bottomBlock(W - 2 * M)
-    local stacked = head_h + top_gap + top:getSize().h + UI.px(16) + bottom:getSize().h + bottom_pad
+    -- As in the mockup: the book at the top, what is next at the bottom. For a title of several
+    -- lines the upper half gets tighter; what is next is left out last of all.
+    local upright = H >= W
+    local top, bottom, top_gap, stacked
+    for _, try in ipairs(upright and { {}, { 0.8 }, { 0.5 }, { 0.5, true } } or { {} }) do
+        if top then
+            top:free()
+            bottom:free()
+        end
+        top_gap = UI.px(32 * (try[1] or 1))
+        top = self:topBlock(W, W - 2 * UI.px(40), try[1])
+        bottom = self:bottomBlock(W - 2 * M, try[2])
+        stacked = head_h + top_gap + top:getSize().h + UI.px(16) + bottom:getSize().h + bottom_pad
+        if stacked <= H then break end
+    end
     local vg = VerticalGroup:new{ align = "center", head }
-    if stacked <= H then
-        -- as in the mockup: the book at the top, what is next at the bottom
+    if upright or stacked <= H then
         table.insert(vg, UI.vgap(top_gap))
         table.insert(vg, top)
-        table.insert(vg, UI.vgap(H - stacked + UI.px(16)))
+        table.insert(vg, UI.vgap(math.max(0, H - stacked) + UI.px(16)))
         table.insert(vg, UI.pad(bottom, { left = M, right = M }))
     else
-        -- too low a screen (turned on its side): the book on the left, what is next on the right
+        -- turned on its side: the book on the left, what is next on the right
         top:free()
         bottom:free()
         local lw = math.floor(W * 0.56)
         local rw = W - lw
-        top = self:topBlock(lw, lw - 2 * UI.px(32))
-        bottom = self:bottomBlock(rw - 2 * M)
         local room = H - head_h
+        top = self:topBlock(lw, lw - 2 * UI.px(32))
+        if top:getSize().h + UI.px(12) > room then
+            top:free()
+            top = self:topBlock(lw, lw - 2 * UI.px(32), 0.5)
+        end
+        bottom = self:bottomBlock(rw - 2 * M)
         local th, bh = top:getSize().h, bottom:getSize().h
         table.insert(vg, HorizontalGroup:new{
             align = "top",
@@ -442,7 +462,8 @@ end
 function End:toLibrary()
     local plugin = self.plugin
     self:close()
-    UIManager:nextTick(function() plugin:onPolkaShow("library") end)
+    local tab = self.article and "articles" or "library"
+    UIManager:nextTick(function() plugin:onPolkaShow(tab) end)
 end
 
 function End:openNext()
