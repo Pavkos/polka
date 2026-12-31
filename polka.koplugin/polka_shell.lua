@@ -56,12 +56,9 @@ function Shell:init()
     self.ges_events = {
         PolkaSwipe = { GestureRange:new{ ges = "swipe", range = self.dimen } },
     }
-    self.lib = {
-        shelf = "*",
-        sort = G_reader_settings:readSetting("polka_sort") or "recent",
-        page = 1,
-        query = nil,
-    }
+    self.lib = {}
+    self:librarySection(self.tab == "articles")
+    if self.tab == "articles" then self.tab = "library" end
     Books:scan()
     self:build()
 end
@@ -471,6 +468,7 @@ function Shell:closePage()
 end
 
 function Shell:switchTab(id)
+    if id == "articles" then return self:openLibrary{ articles = true } end
     if self.page then
         self:leaveView()
         self.page = nil
@@ -482,6 +480,7 @@ function Shell:switchTab(id)
     if self.tab == id and id ~= "library" then return end
     if id == "library" and self.tab == "library" then
         -- Tapping the active tab again resets filters, like Kindle's Library.
+        if self.lib.articles then self:librarySection(false) end
         self.lib.shelf, self.lib.query, self.lib.page = "*", nil, 1
     end
     self:leaveView()
@@ -514,8 +513,21 @@ function Shell:onPolkaShow(tab)
     return true
 end
 
+-- Книги or Статьи: each section has its own order; what is searched for goes along.
+function Shell:librarySection(articles)
+    local lib = self.lib
+    lib.articles = articles and true or false
+    lib.shelf, lib.filter, lib.page = "*", "all", 1
+    lib.sort = G_reader_settings:readSetting(lib.articles and "polka_sort_articles" or "polka_sort")
+        or (lib.articles and "added" or "recent")
+end
+
 function Shell:openLibrary(opts)
     opts = opts or {}
+    local articles = opts.articles
+    -- A shelf says itself which section it is in.
+    if articles == nil and opts.shelf and opts.shelf ~= "*" then articles = Books.isArticleShelf(opts.shelf) end
+    if articles ~= nil and articles ~= self.lib.articles then self:librarySection(articles) end
     if opts.shelf ~= nil then self.lib.shelf = opts.shelf end
     if opts.sort then self.lib.sort = opts.sort end
     if opts.filter then self.lib.filter = opts.filter end
@@ -564,7 +576,7 @@ function Shell:search()
     dialog = InputDialog:new{
         title = "Поиск в библиотеке",
         input = self.lib.query or "",
-        input_hint = "Название или автор",
+        input_hint = "Название, автор или сайт",
         buttons = {{
             {
                 text = "Отмена",
@@ -577,7 +589,13 @@ function Shell:search()
                 callback = function()
                     local q = util.trim(dialog:getInputText() or "")
                     UIManager:close(dialog)
-                    self:openLibrary{ query = q, shelf = "*" }
+                    -- In the section on screen; in the other one when only that has it.
+                    local articles = self.tab == "library" and self.lib.articles or false
+                    if q ~= "" and #Books:list("*", "title", q, nil, articles) == 0
+                            and #Books:list("*", "title", q, nil, not articles) > 0 then
+                        articles = not articles
+                    end
+                    self:openLibrary{ query = q, shelf = "*", articles = articles }
                 end,
             },
         }},

@@ -25,7 +25,9 @@ if not ok_bl then BookList = nil end
 local Books = {
     records = nil,      -- array of book records from the last scan
     by_path = {},       -- path -> record
-    shelves = nil,      -- top-level array of { name, count, label }
+    shelves = nil,      -- top-level array of { name, count, label }; books only
+    articles = 0,       -- how many of the records are articles (saved pages)
+    article_shelves = {}, -- the folders they are in, as shelves
     subshelves = {},   -- parent name -> second-level shelves
     root = nil,
     meta = nil,         -- path -> { title, authors, has_cover }
@@ -74,6 +76,26 @@ local function sortKey(s)
 end
 
 function Books.sortKey(s) return sortKey(s) end
+
+-- Saved pages stand apart from books. The folder is the only mark: «Статьи», where the site,
+-- the phone and the bot send them, or Instapaper's, on either level of the shelves. So what was
+-- saved long ago is told from books too, and moving a file to another shelf makes it a book.
+local ARTICLES = { ["Статьи"] = true, ["статьи"] = true, ["instapaper"] = true }
+
+function Books.isArticleShelf(shelf)
+    for part in tostring(shelf or ""):gmatch("[^/]+") do
+        if ARTICLES[part] or ARTICLES[lower(part)] then return true end
+    end
+    return false
+end
+
+-- The same for a file that is open, before any scan.
+function Books.isArticlePath(path)
+    local root = (Books.root or Books.getRoot()):gsub("/+$", "")
+    if tostring(path):sub(1, #root + 1) ~= root .. "/" then return false end
+    local rel = path:sub(#root + 2)
+    return Books.isArticleShelf(rel:match("^([^/]+/[^/]+)/") or rel:match("^([^/]+)/"))
+end
 
 -- A book by its name alone (also used for files sent over Wi‑Fi or downloaded).
 function Books.isBookName(name)
@@ -172,12 +194,14 @@ function Books:scan()
     end
     local records, by_path = {}, {}
     local counts, order, children = {}, {}, {}
+    local articles, article_shelves, article_by_name = 0, {}, {}
     local dirs = {}
 
     local function walk(dir, mtime, shelf, depth)
         local ok, iter, dir_obj = pcall(lfs.dir, dir)
         if not ok or not iter then return end
         dirs[dir] = mtime
+        local article = Books.isArticleShelf(shelf)
         for name in iter, dir_obj do
             if name ~= "." and name ~= ".." and name:sub(1, 1) ~= "." then
                 local path = dir .. "/" .. name
@@ -192,20 +216,31 @@ function Books:scan()
                 elseif attr and attr.mode == "file" and isBookFile(name, path) then
                     local rec = {
                         path = path, name = name, dir = dir, shelf = shelf,
-                        mtime = attr.modification or 0,
+                        mtime = attr.modification or 0, article = article,
                     }
                     records[#records + 1] = rec
                     by_path[path] = rec
-                    local key = shelf and shelf:match("^[^/]+") or ""
-                    if shelf and shelf:find("/", 1, true) then
-                        children[key] = children[key] or {}
-                        children[key][shelf] = (children[key][shelf] or 0) + 1
+                    if article then
+                        articles = articles + 1
+                        local s = article_by_name[shelf]
+                        if not s then
+                            s = { name = shelf, label = shelf:gsub("/", " · "), count = 0 }
+                            article_by_name[shelf] = s
+                            article_shelves[#article_shelves + 1] = s
+                        end
+                        s.count = s.count + 1
+                    else
+                        local key = shelf and shelf:match("^[^/]+") or ""
+                        if shelf and shelf:find("/", 1, true) then
+                            children[key] = children[key] or {}
+                            children[key][shelf] = (children[key][shelf] or 0) + 1
+                        end
+                        if not counts[key] then
+                            counts[key] = 0
+                            order[#order + 1] = key
+                        end
+                        counts[key] = counts[key] + 1
                     end
-                    if not counts[key] then
-                        counts[key] = 0
-                        order[#order + 1] = key
-                    end
-                    counts[key] = counts[key] + 1
                 end
             end
         end
@@ -240,7 +275,13 @@ function Books:scan()
         end)
         subshelves[parent] = list
     end
+    table.sort(article_shelves, function(a, b)
+        local ka, kb = sortKey(a.name), sortKey(b.name)
+        if ka ~= kb then return ka < kb end
+        return a.name < b.name
+    end)
     self.records, self.by_path, self.shelves, self.subshelves = records, by_path, shelves, subshelves
+    self.articles, self.article_shelves = articles, article_shelves
     self._scan_root, self._dirs = root, dirs
     self:loadMeta()
     self:loadHistory()
@@ -378,21 +419,48 @@ function Books:invalidate(path)
 end
 
 -- Current and recent books ----------------------------------------------------
+-- (Books alone: an article opened last does not push the book off the first page.)
 
 function Books:current()
-    local hist = self.hist or {}
-    for _, path in ipairs(hist) do
-        local rec = self:info(self:record(path))
-        if rec.status ~= "complete" then return rec end
+    local last
+    for _, path in ipairs(self.hist or {}) do
+        local rec = self:record(path)
+        if not rec.article then
+            self:info(rec)
+            if rec.status ~= "complete" then return rec end
+            last = last or rec
+        end
     end
-    if hist[1] then return self:info(self:record(hist[1])) end
+    return last
 end
 
 function Books:recent(limit, exclude)
     local out = {}
     for _, path in ipairs(self.hist or {}) do
-        if path ~= exclude then
-            out[#out + 1] = self:info(self:record(path))
+        local rec = path ~= exclude and self:record(path)
+        if rec and not rec.article then
+            out[#out + 1] = self:info(rec)
+            if #out >= limit then break end
+        end
+    end
+    return out
+end
+
+-- Articles still to read, the ones opened or saved last first.
+function Books:unreadArticles(limit)
+    local out = {}
+    if self.articles == 0 then return out end
+    local list = self:list("*", "title", nil, nil, true)
+    local function when(rec) return math.max(rec.last_read or 0, rec.mtime) end
+    table.sort(list, function(a, b)
+        local ta, tb = when(a), when(b)
+        if ta ~= tb then return ta > tb end
+        return a.path < b.path
+    end)
+    for _, rec in ipairs(list) do
+        self:info(rec)
+        if rec.status ~= "complete" and rec.status ~= "abandoned" then
+            out[#out + 1] = rec
             if #out >= limit then break end
         end
     end
@@ -406,6 +474,14 @@ Books.SORTS = {
     { id = "title", label = "Название" },
     { id = "author", label = "Автор" },
     { id = "added", label = "Новые файлы" },
+    { id = "progress", label = "Прогресс" },
+}
+-- For articles «Новые» comes first: the newest above, what is read below.
+Books.ARTICLE_SORTS = {
+    { id = "added", label = "Новые" },
+    { id = "recent", label = "Недавние" },
+    { id = "title", label = "Название" },
+    { id = "author", label = "Сайт" },
     { id = "progress", label = "Прогресс" },
 }
 
@@ -431,12 +507,14 @@ local function matches(rec, filter)
     return filter == "reading" or (filter == "almost" and pct >= 0.8)
 end
 
-function Books:list(shelf, sort_id, query, filter)
+-- Books, or with `articles` the saved pages: never both in one list.
+function Books:list(shelf, sort_id, query, filter, articles)
     local out = {}
     local q = query and query ~= "" and sortKey(query) or nil
+    articles = articles and true or false
     for _, rec in ipairs(self.records or {}) do
-        if shelf == nil or shelf == "*" or rec.shelf == shelf or (shelf == "" and rec.shelf == nil)
-                or (shelf ~= "" and rec.shelf and rec.shelf:sub(1, #shelf + 1) == shelf .. "/") then
+        if (rec.article or false) == articles and (shelf == nil or shelf == "*" or rec.shelf == shelf or (shelf == "" and rec.shelf == nil)
+                or (shelf ~= "" and rec.shelf and rec.shelf:sub(1, #shelf + 1) == shelf .. "/")) then
             self:brief(rec)
             if not q or rec.key_title:find(q, 1, true) or rec.key_author:find(q, 1, true)
                     or rec.key_name:find(q, 1, true) then
@@ -459,7 +537,10 @@ function Books:list(shelf, sort_id, query, filter)
             return byTitle(a, b)
         end)
     elseif sort_id == "added" then
+        -- An article that is read goes below (a page never opened has no sidecar to parse).
+        if articles then for _, rec in ipairs(out) do self:info(rec) end end
         table.sort(out, function(a, b)
+            if articles and (a.status == "complete") ~= (b.status == "complete") then return b.status == "complete" end
             if a.mtime ~= b.mtime then return a.mtime > b.mtime end
             return byTitle(a, b)
         end)
@@ -492,12 +573,12 @@ end
 -- library, changing its filters, or rescanning files creates a fresh ordering.
 function Books:libraryList(view)
     local order = view._order
-    if not order or order.records ~= self.records or order.shelf ~= view.shelf
+    if not order or order.records ~= self.records or order.shelf ~= view.shelf or order.articles ~= view.articles
             or order.sort ~= view.sort or order.query ~= view.query or order.filter ~= view.filter
             or (view.filter and view.filter ~= "all" and order.generation ~= self.generation) then
         order = { records = self.records, shelf = view.shelf, sort = view.sort, query = view.query,
-                  filter = view.filter, generation = self.generation,
-                  items = self:list(view.shelf, view.sort, view.query, view.filter) }
+                  filter = view.filter, articles = view.articles, generation = self.generation,
+                  items = self:list(view.shelf, view.sort, view.query, view.filter, view.articles) }
         view._order = order
     end
     return order.items
@@ -725,6 +806,11 @@ function Books:requestExtraction(path, w, h)
     if not cur or cur.max_cover_w < w then
         self.pending[path] = { max_cover_w = w, max_cover_h = h }
     end
+end
+
+-- A list without covers still wants the names from inside the files, not the files' own.
+function Books:wantMeta(rec)
+    if self:bim() and not (self.meta and self.meta[rec.path]) then self:requestExtraction(rec.path, 240, 360) end
 end
 
 -- Hands queued books to CoverBrowser's background extractor, then polls the

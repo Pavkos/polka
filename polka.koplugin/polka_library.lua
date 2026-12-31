@@ -2,9 +2,11 @@
 --[[--
 Polka: Библиотека.
 
-A grid of covers, all books or a shelf and its second-level sub-shelves.
-Shelf chips across the top, a sort switch and page arrows; swipe left
-and right to turn pages.
+Two sections. Книги is a grid of covers, all books or a shelf and its
+second-level sub-shelves, with shelf chips across the top. Статьи is a list of
+the saved pages by name; the switch between the two is there once the first
+article is. A sort switch and page arrows in both; swipe left and right to turn
+pages.
 ]]
 
 local ButtonDialog = require("ui/widget/buttondialog")
@@ -43,10 +45,12 @@ end
 local SHEET_SHELVES = 24
 
 local function shelfDialog(shell, parent)
-    local shelves = parent and Books:childShelves(parent) or Books.shelves or {}
+    local articles = shell.lib.articles
+    local shelves = articles and Books.article_shelves or parent and Books:childShelves(parent) or Books.shelves or {}
+    local whole = articles and "Все статьи" or parent and "Вся полка" or "Все книги"
     if #shelves <= SHEET_SHELVES then
         local items = { {
-            text = parent and "Вся полка" or "Все книги",
+            text = whole,
             on = shell.lib.shelf == (parent or "*"),
             callback = function() shell:openLibrary{ shelf = parent or "*", query = "" } end,
         } }
@@ -67,7 +71,7 @@ local function shelfDialog(shell, parent)
         shell:openLibrary{ shelf = name, query = "" }
     end
     table.insert(buttons, {{
-        text = (parent and "Вся полка" or "Все книги") .. (shell.lib.shelf == (parent or "*") and "  ✓" or ""),
+        text = whole .. (shell.lib.shelf == (parent or "*") and "  ✓" or ""),
         callback = function() pick(parent or "*") end,
     }})
     for _, s in ipairs(shelves) do
@@ -81,6 +85,10 @@ local function shelfDialog(shell, parent)
     UIManager:show(dialog)
 end
 
+local function sortsOf(shell)
+    return shell.lib.articles and Books.ARTICLE_SORTS or Books.SORTS
+end
+
 local function sortDialog(shell)
     local filters, sorts = {}, {}
     for _, f in ipairs(Books.FILTERS or {}) do
@@ -90,12 +98,12 @@ local function sortDialog(shell)
             callback = function() shell:openLibrary{ filter = f.id } end,
         }
     end
-    for _, s in ipairs(Books.SORTS) do
+    for _, s in ipairs(sortsOf(shell)) do
         sorts[#sorts + 1] = {
             text = s.label,
             on = shell.lib.sort == s.id,
             callback = function()
-                G_reader_settings:saveSetting("polka_sort", s.id)
+                G_reader_settings:saveSetting(shell.lib.articles and "polka_sort_articles" or "polka_sort", s.id)
                 shell:openLibrary{ sort = s.id }
             end,
         }
@@ -109,10 +117,11 @@ end
 -- Chips that fit on one line; overflow goes into "Ещё".
 local function chipsRow(shell, cw, parent)
     local gap = UI.px(8)
-    local current = parent and shell.lib.shelf or Books.shelfParent(shell.lib.shelf) or shell.lib.shelf
+    local articles = shell.lib.articles
+    local current = (parent or articles) and shell.lib.shelf or Books.shelfParent(shell.lib.shelf) or shell.lib.shelf
     local items = { { id = parent or "*", label = parent and "Вся полка" or "Все" } }
     local active_item
-    for _, s in ipairs(parent and Books:childShelves(parent) or Books.shelves or {}) do
+    for _, s in ipairs(articles and Books.article_shelves or parent and Books:childShelves(parent) or Books.shelves or {}) do
         local it = { id = s.name or "", label = s.label }
         if it.id == current then active_item = it end
         items[#items + 1] = it
@@ -164,6 +173,138 @@ function Library.layout(shell)
     return LAYOUTS[n] or LAYOUTS[9]
 end
 
+-- Книги · 17 | Статьи · 7. While something is searched for, how much of it each section has.
+local function sections(shell, cw, items)
+    local lib = shell.lib
+    local other
+    if lib.query then
+        other = #Books:list("*", "title", lib.query, nil, not lib.articles)
+    else
+        other = lib.articles and #Books.records - Books.articles or Books.articles
+    end
+    local here = lib.query and #items or (#Books.records - other)
+    local function label(name, articles)
+        return string.format("%s · %d", name, lib.articles == articles and here or other)
+    end
+    return UI.segments(cw, {
+        { id = "books", label = label("Книги", false) },
+        { id = "articles", label = label("Статьи", true) },
+    }, lib.articles and "articles" or "books", function(id)
+        local articles = id == "articles"
+        if articles ~= lib.articles then shell:openLibrary{ articles = articles } end
+    end)
+end
+
+-- Nothing to list: why, and what to do about it.
+local function emptyNote(shell, cw)
+    local lib = shell.lib
+    local filtered = lib.filter and lib.filter ~= "all"
+    local msg
+    if filtered then
+        msg = lib.articles and "Нет статей с таким статусом. Нажмите, чтобы убрать фильтр."
+            or "Нет книг с таким статусом. Нажмите, чтобы убрать фильтр."
+    elseif lib.query then
+        msg = "Ничего не нашлось по запросу «" .. lib.query .. "»."
+    elseif lib.articles then
+        msg = "Здесь будут статьи из интернета. Сохраните страницу в «Полке» на телефоне или на сайте: она придёт при синхронизации."
+    elseif Books.records and #Books.records == 0 then
+        msg = "В папке " .. (Books.root or "") .. " пока нет книг. Папку можно поменять в настройках."
+    else
+        msg = "На этой полке пока пусто."
+    end
+    local note = UI.para{ text = msg, size = 17, color = UI.C.text2, width = cw, align = "center" }
+    if filtered then
+        note = UI.tap(note, function() shell:openLibrary{ filter = "all" } end)
+    end
+    return VerticalGroup:new{ align = "left", UI.vgap(UI.px(40)), note }
+end
+
+-- Page arrows, at the bottom of the screen.
+local function footer(shell, cw, h, pages)
+    local arrow = function(text, enabled, cb)
+        return UI.tap(UI.center(UI.px(90), h,
+            UI.text{ text = text, size = 22, color = enabled and UI.C.ink or UI.C.line }),
+            enabled and cb or function() end)
+    end
+    return UI.center(cw, h, HorizontalGroup:new{
+        align = "center",
+        arrow("‹", shell.lib.page > 1, function() Library.turn(shell, -1) end),
+        UI.tap(UI.center(UI.px(140), h, UI.text{ text = string.format("%d / %d", shell.lib.page, pages), size = 15, color = UI.C.text2 }),
+            function() Library.jump(shell) end),
+        arrow("›", shell.lib.page < pages, function() Library.turn(shell, 1) end),
+    })
+end
+
+-- «28 дек», with the year when it is another one.
+local function savedOn(t)
+    if not t or t <= 0 then return nil end
+    local d = os.date("*t", t)
+    local text = string.format("%d %s", d.day, UI.MONTHS_SHORT[d.month])
+    return d.year == tonumber(os.date("%Y")) and text or text .. " " .. d.year
+end
+
+-- One article: its whole name and, under it, the site, the day it came and how far it is read.
+-- `h`: the same height for each, two lines of the name.
+function Library.articleRow(shell, rec, cw, h, remote)
+    Books:info(rec)
+    Books:wantMeta(rec)
+    local percent = remote and remote.percent or rec.percent
+    local done = not remote and rec.status == "complete"
+    local about = {}
+    if rec.authors and rec.authors ~= "" then about[#about + 1] = rec.authors end
+    about[#about + 1] = savedOn(rec.mtime)
+    local state
+    if remote then
+        state = Places.displayLabel(remote)
+    elseif done then
+        state = "Прочитано"
+    elseif percent and percent > 0 then
+        state = UI.percent(percent)
+    end
+    local right = state and UI.text{ text = state, size = 14, family = "sans_bold", color = done and UI.C.text3 or UI.C.ink }
+    local gap = right and right:getSize().w + UI.px(16) or 0
+    local line = UI.split(cw, UI.text{ text = table.concat(about, " · "), size = 14, color = UI.C.text2, max_width = cw - gap }, right)
+    local name = UI.para{ text = rec.title or rec.name, family = "serif_bold", size = 18, width = cw, max_lines = 2,
+                          line_height = 0.12, color = done and UI.C.text2 or UI.C.ink }
+    local body = VerticalGroup:new{ align = "left", name, UI.vgap(UI.px(4)), line }
+    local bar = percent and percent > 0 and not done
+    local room = h - body:getSize().h - UI.px(1)
+    local above = math.max(0, math.floor(room / 2))
+    local row = VerticalGroup:new{ align = "left", UI.vgap(above), body, UI.vgap(math.max(0, room - above)),
+        bar and UI.bar(cw, UI.px(2), percent) or UI.hline(cw) }
+    return UI.tap(row, function() shell:openBook(rec.path) end, function() shell:bookActions(rec) end)
+end
+
+function Library.articleHeight()
+    return UI.para{ text = "Ag\nAg", family = "serif_bold", size = 18, width = UI.px(100), max_lines = 2, line_height = 0.12 }:getSize().h
+        + UI.text{ text = "Ag", size = 14 }:getSize().h + UI.px(4 + 10)
+end
+
+local function articleList(shell, items, cw, room, add)
+    if #items == 0 then
+        shell.lib.pages = 1
+        return add(emptyNote(shell, cw))
+    end
+    local footer_h = UI.px(52)
+    local h = Library.articleHeight()
+    local per_page = math.max(1, math.floor((room - footer_h) / h))
+    local pages = math.max(1, math.ceil(#items / per_page))
+    shell.lib.pages = pages
+    shell.lib.page = math.max(1, math.min(shell.lib.page, pages))
+    local first = (shell.lib.page - 1) * per_page + 1
+    local incoming = Places.displaySnapshot()
+    local used = 0
+    for i = first, math.min(first + per_page - 1, #items) do
+        local row = Library.articleRow(shell, items[i], cw, h, incoming(items[i]))
+        add(row)
+        used = used + row:getSize().h
+    end
+    if pages > 1 then
+        add(UI.vgap(math.max(0, room - used - footer_h)))
+        add(footer(shell, cw, footer_h, pages))
+    end
+end
+
 function Library.build(shell, W, H)
     local M = shell:margin()
     local cw = W - 2 * M
@@ -174,18 +315,26 @@ function Library.build(shell, W, H)
         used = used + w:getSize().h
     end
 
-    add(UI.vgap(UI.px(14)))
-    add(chipsRow(shell, cw))
-    local parent = Books.shelfParent(shell.lib.shelf)
-    if parent and #Books:childShelves(parent) > 0 then
-        add(UI.vgap(UI.px(8)))
-        add(chipsRow(shell, cw, parent))
-    end
-    add(UI.vgap(UI.px(12)))
-
+    local articles = shell.lib.articles
     local items = Books:libraryList(shell.lib)
-    local sort_label = "Недавние"
-    for _, s in ipairs(Books.SORTS) do
+    add(UI.vgap(UI.px(14)))
+    if articles or (Books.articles or 0) > 0 then
+        add(sections(shell, cw, items))
+        add(UI.vgap(UI.px(12)))
+    end
+    -- (articles are in one folder as a rule: then there is nothing to choose from)
+    if not articles or #Books.article_shelves > 1 then
+        add(chipsRow(shell, cw))
+        local parent = not articles and Books.shelfParent(shell.lib.shelf)
+        if parent and #Books:childShelves(parent) > 0 then
+            add(UI.vgap(UI.px(8)))
+            add(chipsRow(shell, cw, parent))
+        end
+        add(UI.vgap(UI.px(12)))
+    end
+
+    local sort_label = sortsOf(shell)[1].label
+    for _, s in ipairs(sortsOf(shell)) do
         if s.id == shell.lib.sort then sort_label = s.label end
     end
     for _, f in ipairs(Books.FILTERS or {}) do
@@ -199,9 +348,14 @@ function Library.build(shell, W, H)
             { hpad = UI.px(10), vpad = UI.px(3), radius = UI.px(12) }),
             function() shell:openLibrary{ query = "" } end)
     else
-        right = UI.text{ text = UI.books(#items), size = 15, color = UI.C.text2 }
+        right = UI.text{ text = articles and UI.articles(#items) or UI.books(#items), size = 15, color = UI.C.text2 }
     end
     add(UI.split(cw, sorter, right, UI.px(30)))
+    if articles then
+        add(UI.vgap(UI.px(4)))
+        articleList(shell, items, cw, H - used, add)
+        return UI.pad(vg, { left = M, right = M })
+    end
     add(UI.vgap(UI.px(14)))
 
     local lay = Library.layout(shell)
@@ -230,22 +384,7 @@ function Library.build(shell, W, H)
     local cover_w = math.min(cell_w, math.floor(cover_h / 1.5 + 0.5))
 
     if #items == 0 then
-        local msg
-        if shell.lib.filter and shell.lib.filter ~= "all" then
-            msg = "Нет книг с таким статусом. Нажмите, чтобы убрать фильтр."
-        elseif shell.lib.query then
-            msg = "Ничего не нашлось по запросу «" .. shell.lib.query .. "»."
-        elseif Books.records and #Books.records == 0 then
-            msg = "В папке " .. (Books.root or "") .. " пока нет книг. Папку можно поменять в настройках."
-        else
-            msg = "На этой полке пока пусто."
-        end
-        add(UI.vgap(UI.px(40)))
-        local empty = UI.para{ text = msg, size = 17, color = UI.C.text2, width = cw, align = "center" }
-        if shell.lib.filter and shell.lib.filter ~= "all" then
-            empty = UI.tap(empty, function() shell:openLibrary{ filter = "all" } end)
-        end
-        add(empty)
+        add(emptyNote(shell, cw))
         return UI.pad(vg, { left = M, right = M })
     end
 
@@ -308,22 +447,9 @@ function Library.build(shell, W, H)
         end)
     end
 
-    -- Footer: page arrows, pinned to the bottom.
     local spare = H - used - footer_h
     if spare > 0 then add(UI.vgap(spare)) end
-    local arrow = function(text, enabled, cb)
-        return UI.tap(UI.center(UI.px(90), footer_h,
-            UI.text{ text = text, size = 22, color = enabled and UI.C.ink or UI.C.line }),
-            enabled and cb or function() end)
-    end
-    local footer = HorizontalGroup:new{
-        align = "center",
-        arrow("‹", shell.lib.page > 1, function() Library.turn(shell, -1) end),
-        UI.tap(UI.center(UI.px(140), footer_h, UI.text{ text = string.format("%d / %d", shell.lib.page, pages), size = 15, color = UI.C.text2 }),
-            function() Library.jump(shell) end),
-        arrow("›", shell.lib.page < pages, function() Library.turn(shell, 1) end),
-    }
-    add(UI.center(cw, footer_h, footer))
+    add(footer(shell, cw, footer_h, pages))
 
     return UI.pad(vg, { left = M, right = M })
 end

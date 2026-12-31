@@ -458,6 +458,56 @@ function UI.canvas(w, h, painter)
     return Canvas:new{ width = w, height = h, painter = painter }
 end
 
+-- Views side by side in one frame, the open one filled. `dots`: id -> true for a view with news.
+function UI.segments(w, views, active, pick, dots)
+    local n = #views
+    local seg_w = math.floor(w / n)
+    w = seg_w * n
+    local h = UI.px(34)
+    local r = UI.px(8)
+    local bw = math.max(1, UI.px(1))
+    local active_i = 1
+    for i, v in ipairs(views) do
+        if v.id == active then active_i = i end
+    end
+    local frame = UI.canvas(w, h, function(bb, x, y)
+        bb:paintRoundedRect(x, y, w, h, UI.C.ink, r)
+        bb:paintRoundedRect(x + bw, y + bw, w - 2 * bw, h - 2 * bw, UI.C.paper, r - bw)
+        local sx = x + (active_i - 1) * seg_w
+        if active_i == 1 then
+            bb:paintRoundedRect(sx, y, seg_w, h, UI.C.ink, r)
+            bb:paintRect(sx + seg_w - r, y, r, h, UI.C.ink)
+        elseif active_i == n then
+            bb:paintRoundedRect(sx, y, seg_w, h, UI.C.ink, r)
+            bb:paintRect(sx, y, r, h, UI.C.ink)
+        else
+            bb:paintRect(sx, y, seg_w, h, UI.C.ink)
+        end
+        for i = 2, n do
+            if i ~= active_i and i - 1 ~= active_i then
+                bb:paintRect(x + (i - 1) * seg_w, y + UI.px(8), bw, h - 2 * UI.px(8), UI.C.line)
+            end
+        end
+    end)
+    local labels = HorizontalGroup:new{ align = "center" }
+    for i, v in ipairs(views) do
+        local on = i == active_i
+        local label = HorizontalGroup:new{
+            align = "center",
+            UI.text{ text = v.label, size = 15, family = on and "sans_bold" or "sans", color = on and UI.C.paper or UI.C.ink },
+        }
+        if dots and dots[v.id] and not on then
+            local d = UI.px(7)
+            table.insert(label, UI.hgap(UI.px(6)))
+            table.insert(label, UI.canvas(d, d, function(bb, x, y, dw)
+                bb:paintCircle(x + math.floor(dw / 2), y + math.floor(dw / 2), math.floor(dw / 2), UI.C.ink)
+            end))
+        end
+        table.insert(labels, UI.tap(UI.center(seg_w, h, label), function() pick(v.id) end))
+    end
+    return OverlapGroup:new{ dimen = Geom:new{ w = w, h = h }, frame, labels }
+end
+
 -- Kindle's status line: Wi‑Fi on the left, the clock in the middle,
 -- battery on the right.
 function UI.statusRow(w, h)
@@ -527,6 +577,10 @@ end
 
 function UI.books(n)
     return string.format("%d %s", n, UI.plural(n, "книга", "книги", "книг"))
+end
+
+function UI.articles(n)
+    return string.format("%d %s", n, UI.plural(n, "статья", "статьи", "статей"))
 end
 
 -- 3725 s -> "1 ч 2 мин", 600 -> "10 мин"

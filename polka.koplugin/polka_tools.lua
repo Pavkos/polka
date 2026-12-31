@@ -302,6 +302,7 @@ function Tools.shelves()
             for _, child in ipairs(Books:childShelves(s.name)) do out[#out + 1] = child.name end
         end
     end
+    for _, s in ipairs(Books.article_shelves or {}) do out[#out + 1] = s.name end
     return out
 end
 

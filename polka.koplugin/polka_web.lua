@@ -319,20 +319,29 @@ local function books(n)
     return require("polka_ui").books(n)
 end
 
--- "В 14:07: +2 книги на полке «Философия»"
+-- "В 14:07: +2 книги на полке «Философия», +1 статья"
 local function arrived(at, got)
-    local shelves, one, n = {}, nil, 0
+    local Books = require("polka_books")
+    local shelves, one, n, articles = {}, nil, 0, 0
     for _, b in ipairs(got) do
         local s = type(b.shelf) == "string" and b.shelf ~= "" and b.shelf or ""
-        if not shelves[s] then
-            shelves[s] = true
-            n = n + 1
+        if Books.isArticleShelf(s) then
+            articles = articles + 1
+        else
+            if not shelves[s] then
+                shelves[s] = true
+                n = n + 1
+            end
+            one = s
         end
-        one = s
     end
-    local where = (n == 1 and one ~= "") and string.format(" на полке «%s»", one) or ""
+    local came = {}
+    if #got > articles then
+        came[1] = "+" .. books(#got - articles) .. ((n == 1 and one ~= "") and string.format(" на полке «%s»", one) or "")
+    end
+    if articles > 0 then came[#came + 1] = "+" .. require("polka_ui").articles(articles) end
     local when = clock(at):gsub("^в ", "В "):gsub("^вчера", "Вчера")
-    return string.format("%s: +%s%s", when, books(#got), where)
+    return when .. ": " .. table.concat(came, ", ")
 end
 
 -- One line about the sync (under «Сайт», and on the Сайт page; `short`: for

@@ -96,6 +96,7 @@ local list={rec,other};local left_calls=0;local order_calls=0
 package.loaded.polka_books={SORTS={{id='recent',label='Недавние'}},shelves={},records=list,
  shelfParent=function()end,childShelves=function()return{}end,libraryList=function()order_calls=order_calls+1;return list end,
  info=function(_,r)return r end,current=function()return rec end,recent=function()return{other}end,
+ articles=0,unreadArticles=function()return{}end,
  timeLeft=function()left_calls=left_calls+1;return 10 end}
 package.loaded.polka_covers={widget=function(_,w,h)check(w>0 and h>0,'positive cover size');return widget{w=w,h=h}end,
  fittedWidth=function(_,w)return w end}

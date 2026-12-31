@@ -2,9 +2,9 @@
 --[[--
 Polka: Главная.
 
-What you're reading (big), what you read recently (a row of covers) and your
-shelves (the folders of the books directory). Sized to the screen: shelves
-take whatever room is left.
+What you're reading (big), what you read recently (a row of covers), the
+articles still to read and your shelves (the folders of the books directory).
+Sized to the screen: shelves take whatever room is left.
 ]]
 
 local BottomContainer = require("ui/widget/container/bottomcontainer")
@@ -91,7 +91,7 @@ local function emptyCard(shell, cw)
         UI.vgap(UI.px(18)),
         UI.tap(UI.pill(UI.text{ text = "Открыть библиотеку", family = "sans_bold", size = 16 },
             { border = UI.px(2), border_color = UI.C.ink, hpad = UI.px(22), vpad = UI.px(7), radius = UI.px(8) }),
-            function() shell:openLibrary{ shelf = "*" } end),
+            function() shell:openLibrary{ shelf = "*", articles = false } end),
     }
     return group
 end
@@ -139,7 +139,7 @@ local function shelfCell(shell, shelf, w, row_h)
     local name = UI.text{ text = shelf.label, size = 17, max_width = w - count:getSize().w - UI.px(18) }
     local line = UI.split(w, name, count, row_h)
     return UI.tap(VerticalGroup:new{ align = "left", line, UI.hline(w) },
-        function() shell:openLibrary{ shelf = shelf.name or "" } end)
+        function() shell:openLibrary{ shelf = shelf.name or "", articles = false } end)
 end
 
 -- Shelves in two columns, filled top to bottom like a book index.
@@ -158,6 +158,22 @@ local function shelfGrid(shell, shelves, cw, row_h, rows)
     return grid
 end
 
+-- An article in one line: its name, and how far it is read or whose it is.
+local function articleLine(shell, rec, w, row_h, remote)
+    Books:wantMeta(rec)
+    local percent = remote and remote.percent or rec.percent
+    local right
+    if percent and percent > 0 then
+        right = UI.text{ text = UI.percent(percent), size = 15, family = "sans_bold" }
+    elseif rec.authors and rec.authors ~= "" then
+        right = UI.text{ text = rec.authors, size = 15, color = UI.C.text3, max_width = math.floor(w * 0.34) }
+    end
+    local room = w - (right and right:getSize().w + UI.px(18) or 0)
+    local line = UI.split(w, UI.text{ text = rec.title or rec.name, size = 17, max_width = room }, right, row_h)
+    return UI.tap(VerticalGroup:new{ align = "left", line, UI.hline(w) },
+        function() shell:openBook(rec.path) end, function() shell:bookActions(rec) end)
+end
+
 function Home.build(shell, W, H)
     local incoming = Places.displaySnapshot()
     local M = shell:margin()
@@ -169,12 +185,15 @@ function Home.build(shell, W, H)
         used = used + w:getSize().h
     end
 
+    local unread = Books:unreadArticles(3)
+    local gap = UI.px(#unread > 0 and 16 or 24) -- one section more: all a little closer together
+
     add(UI.vgap(UI.px(16)))
     local cur = Books:current()
     if cur then
         add(UI.sectionHeader(cw, "Продолжить чтение"))
         add(UI.vgap(UI.px(10)))
-        add(currentCard(shell, cur, cw, math.floor(H * 0.36), incoming))
+        add(currentCard(shell, cur, cw, math.floor(H * (#unread > 0 and 0.3 or 0.36)), incoming))
     else
         add(emptyCard(shell, cw))
     end
@@ -182,18 +201,33 @@ function Home.build(shell, W, H)
     local n = cw > UI.px(520) and 5 or 4
     local recent = Books:recent(n, cur and cur.path)
     if #recent > 0 then
-        add(UI.vgap(UI.px(24)))
-        add(UI.sectionHeader(cw, "Недавние", "Все", function() shell:openLibrary{ shelf = "*", sort = "recent" } end))
+        add(UI.vgap(gap))
+        add(UI.sectionHeader(cw, "Недавние", "Все", function() shell:openLibrary{ shelf = "*", sort = "recent", articles = false } end))
         add(UI.vgap(UI.px(8)))
         add(coverRow(shell, recent, cw, n, math.floor(H * 0.25), incoming))
     end
 
     local shelves = Books.shelves or {}
+    local row_h = UI.px(40)
+
+    -- Articles to read: as many lines as leave the shelves two rows of theirs.
+    if #unread > 0 then
+        local header = UI.sectionHeader(cw, "Статьи", "Все", function() shell:openLibrary{ shelf = "*", articles = true } end)
+        local head_h = gap + header:getSize().h + UI.px(2)
+        local lines = math.floor((H - used - UI.px(10) - head_h * (#shelves > 0 and 2 or 1)) / (row_h + UI.px(1)))
+        local n = math.min(#unread, math.max(1, lines - math.min(2, math.ceil(#shelves / 2))))
+        if lines >= n then
+            add(UI.vgap(gap))
+            add(header)
+            add(UI.vgap(UI.px(2)))
+            for i = 1, n do add(articleLine(shell, unread[i], cw, row_h, incoming(unread[i]))) end
+        end
+    end
+
     if #shelves > 0 then
-        add(UI.vgap(UI.px(24)))
-        add(UI.sectionHeader(cw, "Полки", "Все книги", function() shell:openLibrary{ shelf = "*" } end))
+        add(UI.vgap(gap))
+        add(UI.sectionHeader(cw, "Полки", "Все книги", function() shell:openLibrary{ shelf = "*", articles = false } end))
         add(UI.vgap(UI.px(2)))
-        local row_h = UI.px(40)
         local room = H - used - UI.px(10)
         local rows_fit = math.floor(room / (row_h + UI.px(1)))
         local rows_needed = math.ceil(#shelves / 2)

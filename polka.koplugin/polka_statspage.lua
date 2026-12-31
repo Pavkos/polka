@@ -85,50 +85,7 @@ StatsPage.VIEWS = {
 }
 
 local function segments(shell, cw, dots)
-    local active = shell.stats_view or "overview"
-    local n = #StatsPage.VIEWS
-    local seg_w = floor(cw / n)
-    local w = seg_w * n
-    local h = UI.px(34)
-    local r = UI.px(8)
-    local bw = math.max(1, UI.px(1))
-    local active_i = 1
-    for i, v in ipairs(StatsPage.VIEWS) do
-        if v.id == active then active_i = i end
-    end
-    local frame = UI.canvas(w, h, function(bb, x, y)
-        bb:paintRoundedRect(x, y, w, h, UI.C.ink, r)
-        bb:paintRoundedRect(x + bw, y + bw, w - 2 * bw, h - 2 * bw, UI.C.paper, r - bw)
-        local sx = x + (active_i - 1) * seg_w
-        if active_i == 1 then
-            bb:paintRoundedRect(sx, y, seg_w, h, UI.C.ink, r)
-            bb:paintRect(sx + seg_w - r, y, r, h, UI.C.ink)
-        elseif active_i == n then
-            bb:paintRoundedRect(sx, y, seg_w, h, UI.C.ink, r)
-            bb:paintRect(sx, y, r, h, UI.C.ink)
-        else
-            bb:paintRect(sx, y, seg_w, h, UI.C.ink)
-        end
-        for i = 2, n do
-            if i ~= active_i and i - 1 ~= active_i then
-                bb:paintRect(x + (i - 1) * seg_w, y + UI.px(8), bw, h - 2 * UI.px(8), UI.C.line)
-            end
-        end
-    end)
-    local labels = HorizontalGroup:new{ align = "center" }
-    for i, v in ipairs(StatsPage.VIEWS) do
-        local on = i == active_i
-        local label = HorizontalGroup:new{
-            align = "center",
-            UI.text{ text = v.label, size = 15, family = on and "sans_bold" or "sans", color = on and UI.C.paper or UI.C.ink },
-        }
-        if dots[v.id] and not on then
-            table.insert(label, UI.hgap(UI.px(6)))
-            table.insert(label, dot(UI.C.ink))
-        end
-        table.insert(labels, UI.tap(UI.center(seg_w, h, label), function() shell:setStatsView(v.id) end))
-    end
-    return OverlapGroup:new{ dimen = Geom:new{ w = w, h = h }, frame, labels }
+    return UI.segments(cw, StatsPage.VIEWS, shell.stats_view or "overview", function(id) shell:setStatsView(id) end, dots)
 end
 
 -- Обзор ---------------------------------------------------------------------------

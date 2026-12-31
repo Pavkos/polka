@@ -422,7 +422,7 @@ local function downloadAll(shell, list)
         if failed then
             UIManager:show(InfoMessage:new{ text = string.format("Скачано %d из %d.\n%s", done, #list, failed) })
         else
-            UIManager:show(Notification:new{ text = string.format("На полке «%s»: %d %s", Instapaper.SHELF, done,
+            UIManager:show(Notification:new{ text = string.format("В разделе «Статьи»: %d %s", done,
                 UI.plural(done, "статья", "статьи", "статей")) })
         end
         shell:refresh("ui")
@@ -563,7 +563,7 @@ local function setupView(shell, W, H)
     local function add(w) table.insert(vg, w) end
     add(Tools.header(shell, cw, "Instapaper"))
     add(UI.vgap(UI.px(12)))
-    add(UI.para{ text = "Отложенные статьи — как книги: они скачиваются на полку «Instapaper», а дочитанные сами уходят в архив Instapaper.",
+    add(UI.para{ text = "Отложенные статьи скачиваются в библиотеку, в раздел «Статьи», а дочитанные сами уходят в архив Instapaper.",
                  size = 16, width = cw })
     add(UI.vgap(UI.px(22)))
     add(UI.text{ text = "Подключение — один раз", family = "sans_bold", size = 14, color = UI.C.text2 })
@@ -770,7 +770,7 @@ local function accountActions(shell, acc)
             {{ text = "Отключить Instapaper", callback = function()
                 UIManager:close(dialog)
                 UIManager:show(ConfirmBox:new{
-                    text = "Отключить Instapaper? Скачанные статьи останутся на полке.",
+                    text = "Отключить Instapaper? Скачанные статьи останутся в библиотеке.",
                     ok_text = "Отключить",
                     cancel_text = "Отмена",
                     ok_callback = function()
