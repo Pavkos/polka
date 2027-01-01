@@ -98,6 +98,7 @@ package.loaded.polka_books={SORTS={{id='recent',label='Недавние'}},shelv
  info=function(_,r)return r end,current=function()return rec end,recent=function()return{other}end,
  articles=0,unreadArticles=function()return{}end,
  timeLeft=function()left_calls=left_calls+1;return 10 end}
+package.loaded.polka_pages={}
 package.loaded.polka_covers={widget=function(_,w,h)check(w>0 and h>0,'positive cover size');return widget{w=w,h=h}end,
  fittedWidth=function(_,w)return w end}
 G_reader_settings={readSetting=function()return 9 end,saveSetting=function()writes=writes+1;error('render wrote setting')end}

@@ -4,8 +4,8 @@ Polka: Библиотека.
 
 Two sections. Книги is a grid of covers, all books or a shelf and its
 second-level sub-shelves, with shelf chips across the top. Статьи is a list of
-the saved pages by name; the switch between the two is there once the first
-article is. A sort switch and page arrows in both; swipe left and right to turn
+the saved pages, each with the picture of its page; the switch between the two is
+there once the first article is. A sort switch and page arrows in both; swipe left and right to turn
 pages.
 ]]
 
@@ -16,10 +16,13 @@ local VerticalGroup = require("ui/widget/verticalgroup")
 
 local Books = require("polka_books")
 local Covers = require("polka_covers")
+local Pages = require("polka_pages")
 local Places = require("polka_places")
 local UI = require("polka_ui")
 
 local Library = {}
+
+local ROW_PAD = 14 -- above and below an article, together
 
 local LAYOUTS = {
     [6] = { cols = 3, rows = 2 },
@@ -243,41 +246,52 @@ local function savedOn(t)
     return d.year == tonumber(os.date("%Y")) and text or text .. " " .. d.year
 end
 
--- One article: its whole name and, under it, the site, the day it came and how far it is read.
--- `h`: the same height for each, two lines of the name.
+-- An article's name, in two lines at most.
+local function articleName(text, w, color)
+    return UI.para{ text = text, family = "serif_bold", size = 18, width = w, max_lines = 2, line_height = 0.12, color = color }
+end
+
+-- One article: its cover and, beside it, the whole name, where it is from with the day it came, and how
+-- far it is read. `h`: the same height for each, two lines of the name.
 function Library.articleRow(shell, rec, cw, h, remote)
     Books:info(rec)
     Books:wantMeta(rec)
     local percent = remote and remote.percent or rec.percent
     local done = not remote and rec.status == "complete"
+    local cover = Pages.cover(rec, Library.pageSize(cw))
+    local gap = UI.px(14)
+    local w = cw - cover:getSize().w - gap
     local about = {}
-    if rec.authors and rec.authors ~= "" then about[#about + 1] = rec.authors end
+    if rec.site and rec.site ~= "" then about[#about + 1] = rec.site end
     about[#about + 1] = savedOn(rec.mtime)
-    local state
-    if remote then
-        state = Places.displayLabel(remote)
-    elseif done then
-        state = "Прочитано"
-    elseif percent and percent > 0 then
-        state = UI.percent(percent)
+    local text = VerticalGroup:new{ align = "left", articleName(rec.title or rec.name, w, done and UI.C.text2 or UI.C.ink), UI.vgap(UI.px(3)),
+        UI.text{ text = table.concat(about, " · "), size = 14, color = UI.C.text2, max_width = w } }
+    if done then
+        table.insert(text, UI.vgap(UI.px(3)))
+        table.insert(text, UI.text{ text = "Прочитано", size = 14, family = "sans_bold", color = UI.C.text3 })
+    elseif remote or (percent and percent > 0) then
+        local label = UI.text{ text = remote and Places.displayLabel(remote) or UI.percent(percent), size = 14, family = "sans_bold", max_width = math.floor(w * 0.6) }
+        table.insert(text, UI.vgap(UI.px(3)))
+        table.insert(text, HorizontalGroup:new{ align = "center",
+            UI.bar(math.min(UI.px(160), w - label:getSize().w - UI.px(10)), UI.px(3), percent or 0), UI.hgap(UI.px(10)), label })
     end
-    local right = state and UI.text{ text = state, size = 14, family = "sans_bold", color = done and UI.C.text3 or UI.C.ink }
-    local gap = right and right:getSize().w + UI.px(16) or 0
-    local line = UI.split(cw, UI.text{ text = table.concat(about, " · "), size = 14, color = UI.C.text2, max_width = cw - gap }, right)
-    local name = UI.para{ text = rec.title or rec.name, family = "serif_bold", size = 18, width = cw, max_lines = 2,
-                          line_height = 0.12, color = done and UI.C.text2 or UI.C.ink }
-    local body = VerticalGroup:new{ align = "left", name, UI.vgap(UI.px(4)), line }
-    local bar = percent and percent > 0 and not done
-    local room = h - body:getSize().h - UI.px(1)
-    local above = math.max(0, math.floor(room / 2))
-    local row = VerticalGroup:new{ align = "left", UI.vgap(above), body, UI.vgap(math.max(0, room - above)),
-        bar and UI.bar(cw, UI.px(2), percent) or UI.hline(cw) }
+    local body = HorizontalGroup:new{ align = "top", cover, UI.hgap(gap), text }
+    local above = math.floor(UI.px(ROW_PAD) / 2)
+    local row = VerticalGroup:new{ align = "left", UI.vgap(above), body,
+        UI.vgap(math.max(0, h - above - body:getSize().h - UI.px(1))), UI.hline(cw) }
     return UI.tap(row, function() shell:openBook(rec.path) end, function() shell:bookActions(rec) end)
 end
 
-function Library.articleHeight()
-    return UI.para{ text = "Ag\nAg", family = "serif_bold", size = 18, width = UI.px(100), max_lines = 2, line_height = 0.12 }:getSize().h
-        + UI.text{ text = "Ag", size = 14 }:getSize().h + UI.px(4 + 10)
+-- A cover that lies on its side: a fifth of the line.
+function Library.pageSize(cw)
+    local w = math.floor(cw * 0.2)
+    return w, math.floor(w * 3 / 4)
+end
+
+function Library.articleHeight(cw)
+    local _, page = Library.pageSize(cw)
+    local line = UI.text{ text = "Ag", size = 14 }:getSize().h
+    return math.max(page, articleName("Ag\nAg", UI.px(100)):getSize().h + 2 * (line + UI.px(3))) + UI.px(ROW_PAD) + UI.px(1)
 end
 
 local function articleList(shell, items, cw, room, add)
@@ -286,7 +300,7 @@ local function articleList(shell, items, cw, room, add)
         return add(emptyNote(shell, cw))
     end
     local footer_h = UI.px(52)
-    local h = Library.articleHeight()
+    local h = Library.articleHeight(cw)
     local per_page = math.max(1, math.floor((room - footer_h) / h))
     local pages = math.max(1, math.ceil(#items / per_page))
     shell.lib.pages = pages

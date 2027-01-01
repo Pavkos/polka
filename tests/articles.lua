@@ -129,6 +129,8 @@ local segments
 function ui.segments(w, views, active, pick) segments = { views = views, active = active, pick = pick }; return widget{ w = w, h = 34 } end
 package.loaded.polka_ui = ui
 package.loaded.polka_covers = { widget = function(_, w, h) return widget{ w = w, h = h } end, fittedWidth = function(_, w) return w end, prefetch = function() end }
+local covers = {}
+package.loaded.polka_pages = { cover = function(rec, w, h) covers[#covers + 1] = { rec = rec, w = w, h = h }; return widget{ w = w, h = h } end }
 package.loaded.polka_places = { displaySnapshot = function() return function() end end, displayLabel = function() return '' end }
 package.loaded['ui/geometry'] = { new = function(_, p) return p end }
 local group = { new = function(_, p) function p:getSize() local h = 0; for _, c in ipairs(self) do h = h + c:getSize().h end; return { w = 100, h = h } end; return p end }
@@ -141,9 +143,10 @@ function shell:openLibrary(o) asked = o end
 local function draw(page, h) texts, taps, segments = {}, {}, nil; page.build(shell, 600, h or 717); return table.concat(texts, '|') end
 local function has(s, t) return s:find(t, 1, true) ~= nil end
 
-local seen = draw(Library)
+local seen = draw(Library, 900)
 check(segments.active == 'articles' and segments.views[1].label == 'Книги · 4' and segments.views[2].label == 'Статьи · 5', 'the switch says how many there are')
 check(has(seen, 'Новая') and has(seen, '40 %') and has(seen, 'Прочитано') and has(seen, '5 статей') and not has(seen, 'Роман'), 'the list of articles: ' .. seen)
+check(#covers == 5 and covers[1].w == 112 and covers[1].h == 84, 'each with a cover that lies on its side, a fifth of the line')
 check(has(seen, 'Instapaper') and has(seen, 'Статьи · 2026'), 'folders to choose from, for there are several')
 segments.pick('books')
 check(asked and asked.articles == false, 'to the books')

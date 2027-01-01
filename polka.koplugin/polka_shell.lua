@@ -30,6 +30,7 @@ local Books = require("polka_books")
 local UI = require("polka_ui")
 local Home = require("polka_home")
 local Library = require("polka_library")
+local Pages = require("polka_pages")
 local StatsPage = require("polka_statspage")
 local SettingsPage = require("polka_settingspage")
 local Tools = require("polka_tools")
@@ -264,6 +265,7 @@ end
 function Shell:refresh(mode)
     self:build()
     UIManager:setDirty(self, mode or "ui")
+    guard("pictures of articles", Pages.flush, function() self:onCoversArrived() end)
     if self._first_flush then return end -- the delayed first flush will pick this up
     guard("cover extraction", Books.flushExtraction, Books, function() self:onCoversArrived() end)
 end
@@ -282,6 +284,7 @@ function Shell:onShow()
         guard("cover extraction", Books.flushExtraction, Books, function() self:onCoversArrived() end)
     end
     UIManager:scheduleIn(3, self._first_flush)
+    guard("pictures of articles", Pages.flush, function() self:onCoversArrived() end)
     self:scheduleWarmup()
     UIManager:setDirty(self, "full")
     return true
@@ -354,6 +357,7 @@ function Shell:onCloseWidget()
         self._first_flush = nil
     end
     Books:stopPolling()
+    Pages.stop()
     if self[1] then
         self[1]:free()
         self[1] = nil

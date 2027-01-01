@@ -15,7 +15,7 @@ local UI = require("polka_ui")
 
 local About = {
     -- Where Polka's source lives on GitHub: "owner/repo". The one place to change it.
-    REPO = "OWNER/polka",
+    REPO = "Pavkos/polka",
 }
 
 function About.sourceUrl()

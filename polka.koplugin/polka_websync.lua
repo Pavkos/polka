@@ -36,6 +36,8 @@ local lfs = require("libs/libkoreader-lfs")
 local logger = require("logger")
 local util = require("util")
 
+local Picture = require("polka_picture")
+
 local Sync = {}
 
 Sync.STATE = DataStorage:getSettingsDir() .. "/polka_web.lua"
@@ -53,7 +55,6 @@ local COVER_BATCH = 50         -- the site asks for at most this many at a time
 local MAX_COVER_BYTES = 1500000
 local COVER_H = 640            -- bigger covers are scaled down to this height
 local MAX_PIXELS = 12000000    -- bigger images are not decoded (memory)
-local MAX_ENTRY = 8 * 1024 * 1024
 local MAX_FB2 = 30 * 1024 * 1024
 
 -- JSON ------------------------------------------------------------------------
@@ -472,97 +473,6 @@ end
 
 -- Covers ----------------------------------------------------------------------------
 
-local function imageType(data)
-    if data:sub(1, 2) == "\255\216" then return "image/jpeg" end
-    if data:sub(1, 8) == "\137PNG\r\n\26\n" then return "image/png" end
-    if data:sub(1, 3) == "GIF" then return "image/gif" end
-    if data:sub(1, 4) == "RIFF" and data:sub(9, 12) == "WEBP" then return "image/webp" end
-end
-
--- Width and height of a JPEG from its frame header (no decoding).
-local function jpegSize(data)
-    local i, n = 3, #data
-    while i + 8 <= n do
-        if data:byte(i) ~= 0xFF then return nil end
-        local marker = data:byte(i + 1)
-        if marker == 0xD8 or marker == 0x01 or (marker >= 0xD0 and marker <= 0xD7) then
-            i = i + 2
-        else
-            local len = data:byte(i + 2) * 256 + data:byte(i + 3)
-            if marker >= 0xC0 and marker <= 0xCF and marker ~= 0xC4 and marker ~= 0xC8 and marker ~= 0xCC then
-                local h = data:byte(i + 5) * 256 + data:byte(i + 6)
-                local w = data:byte(i + 7) * 256 + data:byte(i + 8)
-                return w, h
-            end
-            i = i + 2 + len
-        end
-    end
-end
-
-local function resolve(base_dir, href)
-    href = href:gsub("%%(%x%x)", function(h) return string.char(tonumber(h, 16)) end)
-    local parts = {}
-    for part in (base_dir .. href):gmatch("[^/]+") do
-        if part == ".." then table.remove(parts)
-        elseif part ~= "." then parts[#parts + 1] = part end
-    end
-    return table.concat(parts, "/")
-end
-
--- An entry of an archive, unless it is too big to hold in memory.
-local function extract(arc, key)
-    local e = arc.entries and arc.entries[key]
-    if not e or tonumber(e.size or 0) > MAX_ENTRY then return nil end
-    return arc:extractToMemory(key)
-end
-
--- The cover image stored in an EPUB, as it is (in colour).
-local function epubCover(path)
-    local Archiver = require("ffi/archiver")
-    local arc = Archiver.Reader:new()
-    if not arc:open(path) then return nil end
-    local ok, data = pcall(function()
-        for _ in arc:iterate() do end -- index the entries
-        local container = extract(arc, "META-INF/container.xml")
-        local opf_path = container and container:match('full%-path%s*=%s*"([^"]+)"')
-        local opf = opf_path and extract(arc, opf_path)
-        if not opf then return nil end
-        local dir = opf_path:match("^(.*/)") or ""
-        local items = {}
-        for tag in opf:gmatch("<[%w:]*item%s[^>]*>") do
-            items[#items + 1] = {
-                id = tag:match('%sid%s*=%s*"([^"]*)"'), href = tag:match('href%s*=%s*"([^"]*)"'),
-                media = tag:match('media%-type%s*=%s*"([^"]*)"') or "", props = tag:match('properties%s*=%s*"([^"]*)"') or "",
-            }
-        end
-        local href
-        for _, it in ipairs(items) do
-            if (" " .. it.props .. " "):find(" cover%-image ") then href = it.href break end
-        end
-        if not href then
-            local cover_id
-            for tag in opf:gmatch("<[%w:]*meta%s[^>]*>") do
-                if tag:match('name%s*=%s*"cover"') then cover_id = tag:match('content%s*=%s*"([^"]*)"') end
-            end
-            for _, it in ipairs(items) do
-                if cover_id and it.id == cover_id then href = it.href break end
-            end
-        end
-        if not href then
-            for _, it in ipairs(items) do
-                if it.media:match("^image/") and ((it.id or ""):lower():find("cover") or (it.href or ""):lower():find("cover")) then
-                    href = it.href
-                    break
-                end
-            end
-        end
-        if not href then return nil end
-        return extract(arc, resolve(dir, href))
-    end)
-    arc:close()
-    if ok then return data end
-end
-
 -- The cover inside an FB2 (base64 in a <binary>); a zipped FB2 is unpacked first.
 local function fb2Cover(path, zipped)
     local text
@@ -598,8 +508,8 @@ end
 -- A JPEG taller than COVER_H, scaled down (a 2000-pixel cover is 1 MB and
 -- the site shows it 300 pixels wide); anything else as it is.
 local function shrink(data)
-    if imageType(data) ~= "image/jpeg" then return data end
-    local w, h = jpegSize(data)
+    if Picture.type(data) ~= "image/jpeg" then return data end
+    local w, h = Picture.jpegSize(data)
     if not w or not h or w * h > MAX_PIXELS then return nil end -- too big to decode here
     if h <= COVER_H then return data end
     local tmp = DataStorage:getSettingsDir() .. "/polka_web_cover.jpg"
@@ -621,14 +531,14 @@ end
 
 function Sync.cover(file)
     local data
-    if file.ext == "epub" then data = epubCover(file.path)
+    if file.ext == "epub" then data = Picture.ofEpub(file.path, require("polka_books").isArticlePath(file.path))
     elseif file.ext == "fb2" or file.ext == "fbz" then
         data = fb2Cover(file.path, file.ext == "fbz" or file.name:lower():match("%.zip$"))
     end
-    if data and imageType(data) then data = shrink(data) end
+    if data and Picture.type(data) then data = shrink(data) end
     -- (no cover for other formats: the thumbnails KOReader keeps are small and
     -- grey, and live in a database this process must not open)
-    if data and imageType(data) and #data <= MAX_COVER_BYTES then return data end
+    if data and Picture.type(data) and #data <= MAX_COVER_BYTES then return data end
 end
 
 -- Books from the site ---------------------------------------------------------------
@@ -702,7 +612,7 @@ local function posts(ctx)
     local function add(field, item, bytes)
         if not cur or (size + bytes > POST_BYTES and size > 0)
            or (cur[field] and #cur[field] >= ITEMS_PER_POST) then
-            cur, size = { v = 1 }, 0
+            cur, size = { v = 1, pictures = true }, 0
             out[#out + 1] = cur
         end
         cur[field] = cur[field] or {}
@@ -736,7 +646,7 @@ local function posts(ctx)
                 for _, b in ipairs(ctx.lib) do ids[#ids + 1] = b.id end
                 books.ids = list(ids)
             end
-            out[#out + 1] = { v = 1, books = books }
+            out[#out + 1] = { v = 1, pictures = true, books = books }
         end
     end
     return out
@@ -826,6 +736,7 @@ function Sync.run(cfg)
     local marks, marks_newest = require("polka_marks").pending(state:readSetting("marks_sent"))
     local hello, err, code, extra = postJSON(cfg, "/api/device/sync", {
         v = 1,
+        pictures = true, -- an article without a cover gives the picture of its text (polka_picture)
         device = {
             model = require("device").model, koreader = require("version"):getCurrentRevision(),
             polka = cfg.version, root = root, tz = timezone(),
@@ -1104,7 +1015,7 @@ function Sync.run(cfg)
                     ok, data = pcall(Sync.cover, f)
                 end
                 if ok and data then
-                    local code, body = request(cfg, "PUT", "/api/device/cover/" .. id, data, imageType(data), nil, { 15, 120 })
+                    local code, body = request(cfg, "PUT", "/api/device/cover/" .. id, data, Picture.type(data), nil, { 15, 120 })
                     local t = code == 200 and decode(body)
                     if t and t.ok == true then
                         covers = covers + 1
@@ -1122,7 +1033,7 @@ function Sync.run(cfg)
             end
         end
         if stop or fresh == 0 or #queue < COVER_BATCH or covers >= MAX_COVERS or os.time() >= deadline then break end
-        local more = postJSON(cfg, "/api/device/sync", { v = 1, no_cover = list(no_cover) })
+        local more = postJSON(cfg, "/api/device/sync", { v = 1, pictures = true, no_cover = list(no_cover) })
         if not more then break end
         no_cover = {}
         queue = type(more.need_covers) == "table" and more.need_covers or {}

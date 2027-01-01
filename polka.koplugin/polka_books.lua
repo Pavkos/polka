@@ -370,6 +370,12 @@ function Books:brief(rec)
             authors = Books.tidyAuthors(authors):gsub("\n", ", ")
         end
         rec.title, rec.authors = Books.tidy(title), authors
+        if rec.article then
+            -- Where the page is from: new files name the site as the series, old ones only whose it is.
+            local site = m and m.series
+            rec.site = site and site ~= "" and site or authors
+            if rec.site and rec.site ~= authors then authors = rec.site .. " " .. (authors or "") end
+        end
         rec.key_title = sortKey(title)
         rec.key_author = authors and authors ~= "" and sortKey(authors) or "\255"
         rec.key_name = sortKey(rec.name)

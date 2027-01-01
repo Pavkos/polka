@@ -16,6 +16,7 @@ local VerticalGroup = require("ui/widget/verticalgroup")
 
 local Books = require("polka_books")
 local Covers = require("polka_covers")
+local Pages = require("polka_pages")
 local Places = require("polka_places")
 local UI = require("polka_ui")
 
@@ -158,18 +159,24 @@ local function shelfGrid(shell, shelves, cw, row_h, rows)
     return grid
 end
 
--- An article in one line: its name, and how far it is read or whose it is.
+-- An article: its cover, its name and, under it, where it is from and how far it is read.
+local ARTICLE_H = 58
+
 local function articleLine(shell, rec, w, row_h, remote)
     Books:wantMeta(rec)
     local percent = remote and remote.percent or rec.percent
-    local right
-    if percent and percent > 0 then
-        right = UI.text{ text = UI.percent(percent), size = 15, family = "sans_bold" }
-    elseif rec.authors and rec.authors ~= "" then
-        right = UI.text{ text = rec.authors, size = 15, color = UI.C.text3, max_width = math.floor(w * 0.34) }
+    local about = {}
+    if rec.site and rec.site ~= "" then about[1] = rec.site end
+    if percent and percent > 0 then about[#about + 1] = UI.percent(percent) end
+    local h = row_h - UI.px(10)
+    local cover = Pages.cover(rec, math.floor(h * 4 / 3), h)
+    local room = w - cover:getSize().w - UI.px(12)
+    local text = VerticalGroup:new{ align = "left", UI.text{ text = rec.title or rec.name, size = 17, max_width = room } }
+    if #about > 0 then
+        table.insert(text, UI.vgap(UI.px(3)))
+        table.insert(text, UI.text{ text = table.concat(about, " · "), size = 14, color = UI.C.text2, max_width = room })
     end
-    local room = w - (right and right:getSize().w + UI.px(18) or 0)
-    local line = UI.split(w, UI.text{ text = rec.title or rec.name, size = 17, max_width = room }, right, row_h)
+    local line = UI.split(w, HorizontalGroup:new{ align = "center", cover, UI.hgap(UI.px(12)), text }, nil, row_h)
     return UI.tap(VerticalGroup:new{ align = "left", line, UI.hline(w) },
         function() shell:openBook(rec.path) end, function() shell:bookActions(rec) end)
 end
@@ -210,17 +217,19 @@ function Home.build(shell, W, H)
     local shelves = Books.shelves or {}
     local row_h = UI.px(40)
 
-    -- Articles to read: as many lines as leave the shelves two rows of theirs.
+    -- Articles to read: as many as leave the shelves two rows of theirs.
     if #unread > 0 then
         local header = UI.sectionHeader(cw, "Статьи", "Все", function() shell:openLibrary{ shelf = "*", articles = true } end)
         local head_h = gap + header:getSize().h + UI.px(2)
-        local lines = math.floor((H - used - UI.px(10) - head_h * (#shelves > 0 and 2 or 1)) / (row_h + UI.px(1)))
-        local n = math.min(#unread, math.max(1, lines - math.min(2, math.ceil(#shelves / 2))))
-        if lines >= n then
+        local article_h = UI.px(ARTICLE_H)
+        local room = H - used - UI.px(10) - head_h * (#shelves > 0 and 2 or 1)
+        local for_shelves = math.min(2, math.ceil(#shelves / 2)) * (row_h + UI.px(1))
+        local n = math.min(#unread, math.max(1, math.floor((room - for_shelves) / (article_h + UI.px(1)))))
+        if room >= n * (article_h + UI.px(1)) then
             add(UI.vgap(gap))
             add(header)
             add(UI.vgap(UI.px(2)))
-            for i = 1, n do add(articleLine(shell, unread[i], cw, row_h, incoming(unread[i]))) end
+            for i = 1, n do add(articleLine(shell, unread[i], cw, article_h, incoming(unread[i]))) end
         end
     end
 

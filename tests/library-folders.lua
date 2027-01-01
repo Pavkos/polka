@@ -67,7 +67,7 @@ function ui.text(p)return widget(p)end
 function ui.pill(p)return p end
 function ui.tap(p,cb)p.callback=cb;return p end
 function ui.hgap(n)return widget{w=n}end
-package.loaded.polka_ui=ui;package.loaded.polka_covers={};package.loaded.polka_places={}
+package.loaded.polka_ui=ui;package.loaded.polka_covers={};package.loaded.polka_pages={};package.loaded.polka_places={}
 package.loaded['ui/widget/horizontalgroup']={new=function(_,p)return widget(p)end}
 package.loaded['ui/widget/verticalgroup']={};package.loaded['ui/widget/buttondialog']={}
 local Library=require('polka_library');local chips
