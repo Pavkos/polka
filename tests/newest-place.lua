@@ -23,8 +23,9 @@ local brand = "Kindle"
 local Dev = dofile("polka.koplugin/polka_device.lua")
 Dev.brand = function() return brand end
 package.loaded.polka_device = Dev
-local when = assert(loadstring("local UI = { MONTHS_GEN = { [12] = 'декабря', [1] = 'января' } }\n"
-    .. io.open("polka.koplugin/polka_ui.lua"):read("*a"):match("(function UI%.when.-\nend\n)") .. "return UI.when"))()
+local ui_code = io.open("polka.koplugin/polka_ui.lua"):read("*a")
+local when = assert(loadstring("local UI = { MONTHS_GEN = { [12] = 'декабря', [1] = 'января' } }\n" .. ui_code:match("(function UI%.day.-\nend\n)")
+    .. ui_code:match("(function UI%.when.-\nend\n)") .. "return UI.when"))()
 package.loaded.polka_ui = { when = when, safely = function(f, ...) return f(...) end }
 local Places = require("polka_places")
 

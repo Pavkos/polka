@@ -36,7 +36,7 @@ local rules = value()
 -- the functions as they stand in polka_ui, without KOReader's screen
 local code, UI = io.open("polka.koplugin/polka_ui.lua"):read("*a"), nil
 local parts = { "local UI = {}\n" }
-for _, name in ipairs{ "duration", "timeLeft", "percentNumber", "percent", "plural", "when" } do
+for _, name in ipairs{ "duration", "timeLeft", "percentNumber", "percent", "plural", "day", "when" } do
     parts[#parts + 1] = assert(code:match("(function UI%." .. name .. "%b().-\nend\n)"), name)
 end
 parts[#parts + 1] = "UI.MONTHS_GEN = { 'января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря' }\nreturn UI"

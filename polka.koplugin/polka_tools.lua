@@ -1,19 +1,15 @@
 -- SPDX-License-Identifier: AGPL-3.0-or-later
 --[[--
-Polka: Инструменты.
+Polka: «Добавить» — the ways a book comes to this reader, and what they share.
 
-A short list, like the "More" page on a Kindle: quotes from every book,
-books over Wi‑Fi, OPDS catalogs, Instapaper and the site. Each tool is its
-own module, loaded the first time it is opened, and drawn inside the shell
-under a "‹ Инструменты" line. A tool may define:
-  build(shell, W, H)   the screen (required)
-  summary()            one quiet line for this list
-  leave(shell)         the tool is closed (stop servers, forget state)
-  suspend(shell)       the device goes to sleep while the tool is open
-  swipe(shell, dir)    left/right swipes inside the tool
-«Сайт» is its own kind of row: before the Kindle is connected it says what
-the site is for and has «Подключить»; once connected it shows how the sync
-went and a round «sync now» button, and the row itself opens the Сайт page.
+The page behind «+» in the library: the site and the iPhone, Wi‑Fi, OPDS catalogs, Instapaper.
+Each of the last three is a module of its own, loaded the first time it is opened, and a page of
+the shell. A module may define:
+  build(shell, W, H)   the page (required)
+  summary()            one quiet line for «Добавить»
+  leave(shell)         the page is closed (stop servers, forget state)
+  suspend(shell)       the device goes to sleep while it is open
+  swipe(shell, dir)    left/right swipes
 ]]
 
 local Geom = require("ui/geometry")
@@ -29,16 +25,12 @@ local UI = require("polka_ui")
 local Tools = {}
 
 Tools.ITEMS = {
-    { id = "quotes", title = "Цитаты", icon = 0xF10D, module = "polka_quotes",
-      hint = "Выделения и заметки из всех книг" },
-    { id = "transfer", title = "Книги по Wi‑Fi", icon = 0xF1EB, module = "polka_transfer",
+    { id = "transfer", title = "По Wi‑Fi", page = "Книги по Wi‑Fi", icon = "wifi", module = "polka_transfer",
       hint = "С телефона или компьютера, без кабеля" },
-    { id = "opds", title = "OPDS-каталоги", icon = 0xF02D, module = "polka_opds",
+    { id = "opds", title = "Каталоги OPDS", icon = "catalog", module = "polka_opds",
       hint = "Библиотеки в сети: поиск и скачивание" },
-    { id = "instapaper", title = "Instapaper", letter = "I", module = "polka_instapaper",
-      hint = "Отложенные статьи — как книги" },
-    { id = "site", title = "Сайт", icon = 0xF0AC, module = "polka_web", site = true,
-      hint = "Статистика и цитаты в телефоне" },
+    { id = "instapaper", title = "Instapaper", icon = "link", module = "polka_instapaper",
+      hint = "Отложенные статьи" },
 }
 
 local function item(id)
@@ -49,7 +41,7 @@ end
 
 function Tools.module(id)
     local it = item(id)
-    if not it or it.site then return nil end
+    if not it then return nil end
     local ok, mod = pcall(require, it.module)
     if not ok then
         logger.err("Polka: cannot load", it.module, mod)
@@ -58,19 +50,9 @@ function Tools.module(id)
     return mod
 end
 
--- "‹ Инструменты", then the tool's title with an optional widget on the right.
+-- What a page has on its right, under the title the shell has drawn.
 function Tools.header(shell, cw, title, right)
-    local back = UI.tap(UI.pad(HorizontalGroup:new{
-        align = "center",
-        UI.text{ text = "‹  Инструменты", size = 15, color = UI.C.text2 },
-    }, { top = UI.px(10), bottom = UI.px(6), right = UI.px(30) }), function() shell:closeTool() end)
-    local name = UI.text{ text = title, family = "serif_bold", size = 26,
-                          max_width = cw - (right and right:getSize().w + UI.px(16) or 0) }
-    return VerticalGroup:new{
-        align = "left",
-        back,
-        UI.split(cw, name, right, math.max(name:getSize().h, right and right:getSize().h or 0)),
-    }
+    return right and UI.right(cw, right) or UI.vgap(UI.px(6))
 end
 
 -- Page arrows "‹ 2 / 5 ›" for tools with long lists.
@@ -120,134 +102,48 @@ function Tools.fillPage(items, from, room, make)
     return vg, i
 end
 
--- A rounded light square with a glyph (or a letter, for Instapaper's "I").
-function Tools.badge(it, size)
-    local glyph
-    if it.letter then
-        glyph = UI.text{ text = it.letter, family = "serif_bold", size = 25 }
-    else
-        glyph = UI.icon(it.icon, 22)
-    end
-    return UI.FrameContainer:new{
-        bordersize = 0, padding = 0, margin = 0,
-        background = UI.C.tint, radius = UI.px(9),
-        UI.center(size, size, glyph),
-    }
-end
-
--- Reads the quotes (every sidecar in the history) once, a little after
--- Инструменты is shown, and repaints the row if the count changed.
-local recount_scheduled = false
-function Tools.recountQuotes(shell)
-    if recount_scheduled then return end
-    recount_scheduled = true
-    UIManager:scheduleIn(1.5, function()
-        if not (shell.shown and shell.tab == "tools" and not shell.tools_view and not shell.page) then
-            recount_scheduled = false -- not on the list now: next time it is shown
-            return
-        end
-        local before = G_reader_settings:readSetting("polka_quotes_summary")
-        local ok, Quotes = pcall(require, "polka_quotes")
-        if not ok then return end
-        local okc, now = pcall(Quotes.summary)
-        if okc and now ~= before and shell.shown and shell.tab == "tools" and not shell.tools_view and not shell.page then
-            shell:refresh("ui")
-        end
-    end)
-end
-
-local function row(shell, cw, it)
-    local icon_size = UI.px(52)
-    local summary
-    local mod = package.loaded[it.module]
-    if not mod and it.site then
-        local ok, m = pcall(require, it.module)
-        mod = ok and m or nil
-    end
-    local connected = it.site and mod and mod.configured and mod.configured()
-    if mod and mod.summary and (not it.site or connected) then
-        local ok, s = pcall(mod.summary, true) -- (true: the short form, for one line here)
-        if ok then summary = s end
-    elseif it.id == "quotes" then
-        -- the count from last time at once; counted again a moment later
-        summary = G_reader_settings:readSetting("polka_quotes_summary")
-        Tools.recountQuotes(shell)
-    end
-    -- on the right: «Подключить», the round «sync now», or a chevron
-    local right
-    if it.site and not connected then
-        right = UI.pillButton("Подключить", function() require("polka_site").open(shell) end)
-    elseif it.site then
-        local Site = require("polka_site")
-        right = UI.tap(Site.syncButton(UI.px(46), mod.pid ~= nil), function()
-            if mod.online() then
-                mod.tap()
-            else
-                require("polka_wifi").run("Нужен, чтобы синхронизировать.", function() mod.tap() end)
-            end
-        end)
-    else
-        right = require("polka_icons").widget("chev_right", UI.px(22), { stroke = math.max(2, UI.px(2)) })
-    end
-    local right_w = right:getSize().w
-    local text_w = cw - icon_size - UI.px(16) - right_w - UI.px(12)
-    local texts = VerticalGroup:new{
-        align = "left",
-        UI.text{ text = it.title, family = "serif_bold", size = 22, max_width = text_w },
-        UI.vgap(UI.px(3)),
-        UI.text{ text = summary or it.hint, size = 14.5, color = UI.C.text2, max_width = text_w },
-    }
-    local h = math.max(icon_size, texts:getSize().h, right:getSize().h) + UI.px(32)
-    local left = HorizontalGroup:new{
-        align = "center",
-        Tools.badge(it, icon_size),
-        UI.hgap(UI.px(16)),
-        UI.left(text_w, texts),
-    }
-    local w = UI.tap(VerticalGroup:new{
-        align = "left",
-        UI.split(cw, left, right, h),
-        UI.hline(cw),
-    }, function()
-        if it.site then
-            require("polka_site").open(shell)
-        else
-            shell:openTool(it.id)
-        end
-    end)
-    if it.site then Tools[it.id .. "_row"] = w end
-    return w
-end
-
-function Tools.build(shell, W, H)
+-- «Добавить»: how a book gets here.
+local function addPage(shell, W)
     local M = shell:margin()
     local cw = W - 2 * M
-    if shell.tools_view then
-        local mod = Tools.module(shell.tools_view)
-        if mod then return mod.build(shell, W, H) end
-        shell.tools_view = nil
-    end
-    local vg = VerticalGroup:new{ align = "left" }
-    table.insert(vg, UI.vgap(UI.px(8)))
-    for _, it in ipairs(Tools.ITEMS) do
-        table.insert(vg, row(shell, cw, it))
+    local vg = VerticalGroup:new{ align = "left", UI.vgap(UI.px(8)) }
+    local paired = require("polka_web").configured()
+    table.insert(vg, UI.listRow(cw, { icon = "globe", title = "С сайта или iPhone",
+        note = paired and "Придёт сама при синхронизации" or "Подключите сайт: книги придут сами",
+        cb = function() require("polka_site").open(shell) end }))
+    for i, it in ipairs(Tools.ITEMS) do
+        local mod, note = package.loaded[it.module], nil
+        if mod and mod.summary then
+            local ok, s = pcall(mod.summary, true)
+            note = ok and s or nil
+        end
+        table.insert(vg, UI.listRow(cw, { icon = it.icon, title = it.title, note = note or it.hint, last = i == #Tools.ITEMS,
+            cb = function() shell:openPage(it.id) end }))
     end
     return UI.pad(vg, { left = M, right = M })
 end
 
-local function call(shell, name, ...)
-    if not shell.tools_view then return end
-    local mod = package.loaded[(item(shell.tools_view) or {}).module or ""]
-    if mod and mod[name] then return mod[name](shell, ...) end
+-- Page hooks (polka_shell) -------------------------------------------------------
+
+function Tools.pageTitle(shell, id)
+    local it = item(id)
+    return it and (it.page or it.title) or "Добавить"
 end
 
-function Tools.leave(shell) call(shell, "leave") end
-function Tools.suspend(shell) call(shell, "suspend") end
-
-function Tools.swipe(shell, dir)
-    call(shell, "swipe", dir)
-    return true
+function Tools.buildPage(shell, id, W, H)
+    local mod = Tools.module(id)
+    if mod then return mod.build(shell, W, H) end
+    return addPage(shell, W)
 end
+
+local function call(id, name, ...)
+    local mod = package.loaded[(item(id) or {}).module or ""]
+    if mod and mod[name] then return mod[name](...) end
+end
+
+function Tools.leavePage(shell, id) call(id, "leave", shell) end
+function Tools.suspendPage(shell, id) call(id, "suspend", shell) end
+function Tools.swipePage(shell, id, dir) call(id, "swipe", shell, dir) end
 
 -- Files for the library (Wi‑Fi uploads, OPDS and Instapaper downloads) ---------
 

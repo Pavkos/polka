@@ -266,21 +266,20 @@ end
 
 -- The row on screen ----------------------------------------------------------------
 
--- Repaint whatever shows the site: the «Сайт» row, or the Сайт page.
+-- Repaint whatever shows how the sync goes: the card in Настройки, or the Сайт page.
 function Web.refreshRow()
     local Shell = package.loaded["polka_shell"]
     local shell = Shell and Shell.current
-    if not (shell and shell.shown) then return end
-    if shell.page and (shell.page.id == "site" or shell.page.id == "connect") then
+    if not (shell and shell.shown and shell.page) then return end
+    if shell.page.id == "site" or shell.page.id == "connect" then
         shell:refresh("ui")
-        return
+    elseif shell.page.id == "settings" then
+        local Settings = package.loaded["polka_settingspage"]
+        local card = Settings and Settings.card
+        local region = card and card.dimen and card.dimen.x and card.dimen:copy()
+        shell:build()
+        UIManager:setDirty(shell, "ui", region)
     end
-    if not (shell.tab == "tools" and not shell.tools_view and not shell.page) then return end
-    local Tools = package.loaded["polka_tools"]
-    local row = Tools and Tools.site_row
-    local region = row and row.dimen and row.dimen.x and row.dimen:copy()
-    shell:build()
-    UIManager:setDirty(shell, "ui", region)
 end
 
 local function online()

@@ -2,20 +2,21 @@
 --[[--
 Polka: Настройки.
 
-The handful of KOReader settings people actually change, in plain Russian,
-plus Polka's own options and its version (a newer one shows here; the row
-opens О Полке, or the update when there is one). Everything else is one tap
-away under «Все настройки».
+The reader's card with «Синхронизировать» on top, and under it six lines: how Polka reads, the
+screen, the library, Wi‑Fi, KOReader and Polka itself. Each opens a short page with the few
+settings people change, in plain Russian. Everything else of KOReader is under «Все настройки».
 ]]
 
 local Device = require("device")
 local Event = require("ui/event")
 local NetworkMgr = require("ui/network/manager")
 local UIManager = require("ui/uimanager")
+local HorizontalGroup = require("ui/widget/horizontalgroup")
 local VerticalGroup = require("ui/widget/verticalgroup")
 local filemanagerutil = require("apps/filemanager/filemanagerutil")
 
 local Books = require("polka_books")
+local Dev = require("polka_device")
 local UI = require("polka_ui")
 
 local SettingsPage = {}
@@ -33,7 +34,7 @@ local SLEEP_QUOTE = "polka_quote"
 
 -- KOReader's full refresh rate; -1 is its "Every chapter" (what a Kindle does).
 local REFRESH = {
-    { n = -1, label = "Как на Kindle — на новой главе", short = "Как на Kindle" },
+    { n = -1, label = "На новой главе" },
     { n = 1, label = "Каждую страницу" },
     { n = 6, label = "Каждые 6 страниц" },
     { n = 12, label = "Каждые 12 страниц" },
@@ -41,11 +42,7 @@ local REFRESH = {
     { n = 0, label = "Никогда" },
 }
 
-local GRID = {
-    { n = 6, label = "6 — крупно" },
-    { n = 9, label = "9 — как на Kindle" },
-    { n = 12, label = "12 — плотно" },
-}
+local GRID = { { n = 6, label = "6, крупно" }, { n = 8, label = "8" }, { n = 12, label = "12, плотно" } }
 
 local function choose(title, options, current, on_pick)
     local items = {}
@@ -70,248 +67,221 @@ local function shortPath(p)
     return p
 end
 
-function SettingsPage.build(shell, W, H)
+-- «Обложка книги ›»: what is chosen now.
+local function chosen(text)
+    return HorizontalGroup:new{ align = "center", UI.text{ text = text, size = 16, color = UI.C.text2, max_width = UI.px(230) }, UI.hgap(UI.px(6)), UI.glyph("right", 20, UI.C.text2) }
+end
+
+local function list(shell, W, rows)
     local M = shell:margin()
     local cw = W - 2 * M
-    local row_h = UI.px(38)
-    -- Rows are laid out in pages: one page in portrait (rows a little lower
-    -- when that is all it takes); in landscape the rest goes to a second page.
-    -- A section title stays with its first row.
-    local items, pending_title, nrows
-
-    local function section(title, first)
-        pending_title = VerticalGroup:new{
-            align = "left",
-            UI.vgap(first and UI.px(8) or UI.px(12)),
-            UI.text{ text = title, family = "sans_bold", size = 14, color = UI.C.text2 },
-        }
+    local vg = VerticalGroup:new{ align = "left", UI.vgap(UI.px(8)) }
+    for i, r in ipairs(rows) do
+        r.last = i == #rows
+        table.insert(vg, UI.listRow(cw, r))
     end
+    return UI.pad(vg, { left = M, right = M })
+end
 
-    local function row(label, right, cb, hint)
-        local left = UI.text{ text = label, size = 18, max_width = cw - UI.px(160) }
-        if hint then
-            left = VerticalGroup:new{ align = "left", left,
-                UI.text{ text = hint, size = 13, color = UI.C.text3, max_width = cw - UI.px(120) } }
-        end
-        local line = UI.split(cw, left, right, math.max(row_h, left:getSize().h + UI.px(10)))
-        local w = UI.tap(VerticalGroup:new{ align = "left", line, UI.hline(cw) }, cb)
-        if pending_title then
-            w = VerticalGroup:new{ align = "left", pending_title, w }
-            pending_title = nil
-        end
-        items[#items + 1] = w
-        nrows = nrows + 1
+local function flip(shell, key, now)
+    return function()
+        G_reader_settings:saveSetting(key, not now)
+        shell:refresh("ui")
     end
+end
 
-    local function value(text)
-        return UI.text{ text = text .. "   ›", size = 16, color = UI.C.text2, max_width = UI.px(260) }
+-- Чтение ---------------------------------------------------------------------------
+
+local function readingPage(shell, W)
+    local on = G_reader_settings:nilOrTrue("polka_reader")
+    local rows = { {
+        title = "Строка и меню Полки", note = "«Осталось в главе» внизу, меню по тапу сверху, «Аа»",
+        right = UI.switch(on), cb = flip(shell, "polka_reader", on),
+    } }
+    if on then
+        local sel = G_reader_settings:nilOrTrue("polka_selection_menu")
+        rows[#rows + 1] = { title = "Меню выделения", note = "Выделить, заметка, копировать, словарь",
+            right = UI.switch(sel), cb = flip(shell, "polka_selection_menu", sel) }
     end
+    local goal = tonumber(G_reader_settings:readSetting("polka_goal")) or 24
+    rows[#rows + 1] = { title = "Цель на год", note = "Одна на всех устройствах", right = chosen(UI.books(goal)),
+        cb = function() require("polka_statspage").editGoal(shell) end }
+    return list(shell, W, rows)
+end
 
-    local function nav()
-        return UI.text{ text = "›", size = 18, color = UI.C.text2 }
+-- Экран ------------------------------------------------------------------------------
+
+local function screenPage(shell, W)
+    local rows = {}
+    if Device:hasFrontlight() then
+        rows[1] = { title = "Подсветка", note = "Яркость и тёплый свет", cb = function()
+            if Device.showLightDialog then
+                Device:showLightDialog()
+            else
+                UIManager:broadcastEvent(Event:new("ShowFlDialog"))
+            end
+        end }
     end
-
-    local function fill()
-        items, pending_title, nrows = {}, nil, 0
-        -- Device
-        section("Устройство", true)
-        if Device:hasFrontlight() then
-            row("Подсветка", nav(), function()
-                if Device.showLightDialog then
-                    Device:showLightDialog()
-                else
-                    UIManager:broadcastEvent(Event:new("ShowFlDialog"))
-                end
-            end)
-        end
-        local night = G_reader_settings:isTrue("night_mode")
-        row("Ночной режим", UI.switch(night), function()
-            UIManager:broadcastEvent(Event:new("ToggleNightMode"))
-            shell:refresh("full")
-        end)
-        if Device:hasWifiToggle() then
-            local Wifi = require("polka_wifi")
-            local on = NetworkMgr:isWifiOn()
-            local connecting = Wifi.connecting
-            row("Wi‑Fi", UI.switch(on or connecting), function()
-                local done = function()
-                    if shell.shown then shell:refresh("ui") end
-                end
-                if connecting then return end
-                Wifi.toggle(not on, done)
-            end, connecting and "Подключаюсь к знакомой сети…" or nil)
-        end
-        -- Kindles with Special Offers keep their own sleep screen; KOReader hides
-        -- this option there too.
-        if not Device.supportsScreensaver or Device:supportsScreensaver() then
-            local sleep_opts = {}
-            local Sleep = require("polka_sleep")
-            sleep_opts[1] = { value = SLEEP_QUOTE, label = "Цитата" }
-            for _, o in ipairs(SLEEP_SCREENS) do sleep_opts[#sleep_opts + 1] = { value = o.id, label = o.label } end
-            local sleep = Sleep.isOn() and SLEEP_QUOTE or G_reader_settings:readSetting("screensaver_type") or "disable"
-            row("Экран сна", value(labelFor(sleep_opts, sleep, "Другое")), function()
-                choose("Экран сна", sleep_opts, sleep, function(v)
-                    -- «Цитата» keeps KOReader's own choice underneath: it shows when there is no quote yet
-                    Sleep.set(v == SLEEP_QUOTE)
-                    if v ~= SLEEP_QUOTE then G_reader_settings:saveSetting("screensaver_type", v) end
-                    shell:refresh("ui")
-                end)
-            end)
-        end
-        local refresh_opts = {}
-        for _, o in ipairs(REFRESH) do
-            refresh_opts[#refresh_opts + 1] = { value = o.n, label = o.label, short = o.short }
-        end
-        -- Until a rate is picked, books in Kindle mode flash the Kindle way (polka_reader).
-        local rate = G_reader_settings:readSetting("full_refresh_count")
-        if rate == nil then
-            local Reader = require("polka_reader")
-            rate = Reader.isOn() and Reader.KINDLE_REFRESH or UIManager:getRefreshRate()
-        end
-        row("Обновление экрана", value(labelFor(refresh_opts, rate, "Каждые " .. tostring(rate))), function()
-            choose("Полное обновление экрана (мигание)", refresh_opts, rate, function(v)
-                UIManager:setRefreshRate(v) -- the night-mode rate stays as the user set it
+    local night = G_reader_settings:isTrue("night_mode")
+    rows[#rows + 1] = { title = "Ночной режим", note = "Белый текст на чёрном", right = UI.switch(night), cb = function()
+        UIManager:broadcastEvent(Event:new("ToggleNightMode"))
+        shell:refresh("full")
+    end }
+    -- Kindles with Special Offers keep their own sleep screen; KOReader hides
+    -- this option there too.
+    if not Device.supportsScreensaver or Device:supportsScreensaver() then
+        local sleep_opts = { { value = SLEEP_QUOTE, label = "Цитата" } }
+        local Sleep = require("polka_sleep")
+        for _, o in ipairs(SLEEP_SCREENS) do sleep_opts[#sleep_opts + 1] = { value = o.id, label = o.label } end
+        local sleep = Sleep.isOn() and SLEEP_QUOTE or G_reader_settings:readSetting("screensaver_type") or "disable"
+        rows[#rows + 1] = { title = "Экран сна", note = "Что видно, когда читалка спит", right = chosen(labelFor(sleep_opts, sleep, "Другое")), cb = function()
+            choose("Экран сна", sleep_opts, sleep, function(v)
+                -- «Цитата» keeps KOReader's own choice underneath: it shows when there is no quote yet
+                Sleep.set(v == SLEEP_QUOTE)
+                if v ~= SLEEP_QUOTE then G_reader_settings:saveSetting("screensaver_type", v) end
                 shell:refresh("ui")
             end)
-        end)
-
-        -- Reading
-        section("Чтение")
-        local kindle = G_reader_settings:nilOrTrue("polka_reader")
-        row("Как на Kindle", UI.switch(kindle), function()
-            G_reader_settings:saveSetting("polka_reader", not kindle)
-            shell:refresh("ui")
-        end, "Строка «Осталось в главе», тулбар сверху, «Aa»")
-        if kindle then
-            local sel = G_reader_settings:nilOrTrue("polka_selection_menu")
-            row("Меню выделения", UI.switch(sel), function()
-                G_reader_settings:saveSetting("polka_selection_menu", not sel)
-                shell:refresh("ui")
-            end)
-        end
-
-        -- Polka
-        section("Полка")
-        local autostart = G_reader_settings:nilOrTrue("polka_autostart")
-        row("Открывать при запуске", UI.switch(autostart), function()
-            G_reader_settings:saveSetting("polka_autostart", not autostart)
+        end }
+    end
+    local refresh_opts = {}
+    for _, o in ipairs(REFRESH) do refresh_opts[#refresh_opts + 1] = { value = o.n, label = o.label, short = o.short } end
+    -- Until a rate is picked, books with Polka's own line flash the Kindle way (polka_reader).
+    local rate = G_reader_settings:readSetting("full_refresh_count")
+    if rate == nil then
+        local Reader = require("polka_reader")
+        rate = Reader.isOn() and Reader.KINDLE_REFRESH or UIManager:getRefreshRate()
+    end
+    rows[#rows + 1] = { title = "Полное обновление", note = "Мигание, которое убирает следы букв", right = chosen(labelFor(refresh_opts, rate, "Каждые " .. tostring(rate))), cb = function()
+        choose("Полное обновление экрана", refresh_opts, rate, function(v)
+            UIManager:setRefreshRate(v) -- the night-mode rate stays as the user set it
             shell:refresh("ui")
         end)
-        row("Папка с книгами", value(shortPath(Books.root)), function()
+    end }
+    return list(shell, W, rows)
+end
+
+-- Библиотека ---------------------------------------------------------------------------
+
+local function libraryPage(shell, W)
+    local grid_opts = {}
+    for _, o in ipairs(GRID) do grid_opts[#grid_opts + 1] = { value = o.n, label = o.label } end
+    local grid = require("polka_library").layout().n
+    local autostart = G_reader_settings:nilOrTrue("polka_autostart")
+    return list(shell, W, {
+        { title = "Папка с книгами", note = "Папки внутри неё становятся полками", right = chosen(shortPath(Books.root)), cb = function()
             filemanagerutil.showChooseDialog("Папка с книгами:", function(path)
                 G_reader_settings:saveSetting("polka_root", path)
                 shell.lib.shelf, shell.lib.page = "*", 1
                 Books:scan()
                 shell:refresh("ui")
             end, G_reader_settings:readSetting("polka_root") or Books.root, Books.root)
-        end)
-        local grid_opts = {}
-        for _, o in ipairs(GRID) do grid_opts[#grid_opts + 1] = { value = o.n, label = o.label } end
-        local grid = tonumber(G_reader_settings:readSetting("polka_grid")) or 9
-        row("Обложек на странице", value(tostring(grid)), function()
+        end },
+        { title = "Обложек на странице", right = chosen(tostring(grid)), cb = function()
             choose("Обложек на странице", grid_opts, grid, function(v)
                 G_reader_settings:saveSetting("polka_grid", v)
                 shell.lib.page = 1
                 shell:refresh("ui")
             end)
-        end)
-        local goal = tonumber(G_reader_settings:readSetting("polka_goal")) or 24
-        row("Цель на год", value(UI.books(goal)), function()
-            require("polka_statspage").editGoal(shell)
-        end)
-        -- «1.7», or «● 1.7 · есть 1.8» when the site has a newer one
-        local Update = require("polka_update")
-        local newer = Update.available()
-        local version
-        if newer then
-            local d = UI.px(9)
-            version = UI.HorizontalGroup:new{
-                align = "center",
-                UI.canvas(d, d, function(bb, x, y) bb:paintCircle(x + math.floor(d / 2), y + math.floor(d / 2), math.floor(d / 2), UI.C.ink) end),
-                UI.hgap(UI.px(10)),
-                UI.text{ text = string.format("%s · есть %s", Update.short(Update.current()), Update.short(newer.version)),
-                         size = 16, family = "sans_bold" },
-                UI.text{ text = "   ›", size = 16, color = UI.C.text2 },
-            }
+        end },
+        { title = "Открывать Полку при запуске", note = "Вместо файлов KOReader", right = UI.switch(autostart), cb = flip(shell, "polka_autostart", autostart) },
+    })
+end
+
+-- KOReader -----------------------------------------------------------------------------
+
+local function koreaderPage(shell, W)
+    local rows = {
+        { title = "Все настройки", note = "Меню KOReader: шрифты, словари, жесты, плагины", cb = function() shell:openKOReaderMenu() end },
+        { title = "Файлы и папки", note = "Полка закроется, вернёт её значок дома", cb = function() shell:close() end },
+    }
+    if Device:canRestart() then
+        rows[#rows + 1] = { title = "Перезапустить", right = false, cb = function() shell:exitKOReader(true) end }
+    end
+    rows[#rows + 1] = { title = Device:isKindle() and "Выйти в меню Kindle" or "Выйти", right = false, cb = function() shell:exitKOReader(false) end }
+    return list(shell, W, rows)
+end
+
+-- Настройки ------------------------------------------------------------------------------
+
+-- The reader's card: its number, when it was synced, and the button that does it now.
+local function card(shell, cw)
+    local Web = require("polka_web")
+    local paired, busy = Web.configured(), Web.pid ~= nil
+    local border, pad = math.max(1, UI.px(1.5)), UI.px(18)
+    local label = not paired and "Подключить" or busy and "Синхронизирую…" or "Синхронизировать"
+    local button = UI.primary(label, nil, function()
+        if not paired then return require("polka_site").open(shell) end
+        if busy then return end
+        if Web.online() then
+            Web.tap()
         else
-            version = value(Update.short(Update.current()))
+            require("polka_wifi").run("Нужен, чтобы синхронизировать.", function() Web.tap() end)
         end
-        row("Версия", version, function()
-            if Update.available() then
-                Update.showSheet()
-            else
-                shell:openPage("about")
-            end
-        end)
+    end, { size = 17, height = 48, hpad = 16 })
+    local room = cw - 2 * (border + pad) - button:getSize().w - UI.px(12)
+    local number = Web.card()
+    local text = VerticalGroup:new{ align = "left",
+        UI.text{ text = "Читательский билет", size = 15, color = UI.C.text2, max_width = room },
+        UI.text{ text = paired and "№ " .. (number and tostring(number) or "…") or "Не подключён", family = "serif_bold", size = paired and 32 or 24, max_width = room },
+        UI.text{ text = paired and Web.summary(true) or "Статистика и цитаты со всех устройств", size = 15, color = UI.C.text2, max_width = room } }
+    local inner = cw - 2 * (border + pad)
+    return UI.tap(UI.FrameContainer:new{
+        bordersize = border, color = UI.C.ink, background = UI.C.paper, radius = UI.px(10), margin = 0, padding = 0,
+        padding_left = pad, padding_right = pad, padding_top = UI.px(13), padding_bottom = UI.px(13),
+        UI.split(inner, text, button, math.max(text:getSize().h, button:getSize().h)),
+    }, function() require("polka_site").open(shell) end)
+end
 
-        -- The rest
-        section("Система")
-        row("Все настройки", nav(), function() shell:openKOReaderMenu() end)
-        row("Файлы и папки", nav(), function() shell:close() end)
-        row("Перезапуск или выход", nav(), function()
-            local Sheet = require("polka_sheet")
-            local buttons = {}
-            if Device:canRestart() then
-                table.insert(buttons, { text = "Перезапустить", callback = function() shell:exitKOReader(true) end })
-            end
-            table.insert(buttons, { text = Device:isKindle() and "Выйти в меню Kindle" or "Выйти",
-                                    callback = function() shell:exitKOReader(false) end })
-            Sheet:new{ title = "Перезапуск или выход", buttons = buttons }:show()
-        end)
-    end
+-- The name of the network, or what is going on.
+local function wifiNote(on)
+    local Wifi = require("polka_wifi")
+    if Wifi.connecting then return "Подключаюсь к знакомой сети…" end
+    if not on then return "Выключен" end
+    local ok, net = pcall(NetworkMgr.getCurrentNetwork, NetworkMgr)
+    return ok and type(net) == "table" and type(net.ssid) == "string" and net.ssid or "Включён"
+end
 
-    local heights, total
-    local function measure()
-        heights, total = {}, 0
-        for i, w in ipairs(items) do
-            heights[i] = w:getSize().h
-            total = total + heights[i]
-        end
+local function mainPage(shell, W)
+    local M = shell:margin()
+    local cw = W - 2 * M
+    local vg = VerticalGroup:new{ align = "left", UI.vgap(UI.px(10)) }
+    SettingsPage.card = card(shell, cw)
+    table.insert(vg, SettingsPage.card)
+    table.insert(vg, UI.vgap(UI.px(6)))
+    local Update = require("polka_update")
+    local newer = Update.available()
+    local rows = {
+        { icon = "text", title = "Чтение", note = "Меню при чтении и выделении, цель", cb = function() shell:openPage("set_reading") end },
+        { icon = "screen", title = "Экран", note = "Подсветка, экран сна, обновление", cb = function() shell:openPage("set_screen") end },
+        { icon = "books", title = "Библиотека", note = "Папка с книгами, размер обложек", cb = function() shell:openPage("set_library") end },
+    }
+    if Device:hasWifiToggle() then
+        local Wifi = require("polka_wifi")
+        local on = NetworkMgr:isWifiOn()
+        rows[#rows + 1] = { icon = "wifi", title = "Wi‑Fi", note = wifiNote(on), right = UI.switch(on or Wifi.connecting), cb = function()
+            if Wifi.connecting then return end
+            Wifi.toggle(not on, function() if shell.shown then shell:refresh("ui") end end)
+        end }
     end
-    fill()
-    measure()
-    local lowest = UI.px(34)
-    if total > H and total - nrows * (row_h - lowest) <= H then
-        repeat
-            row_h = math.max(lowest, row_h - math.max(1, math.ceil((total - H) / nrows)))
-            fill()
-            measure()
-        until total <= H or row_h <= lowest
+    rows[#rows + 1] = { icon = "tool", title = "KOReader", note = "Все его настройки, файлы, выход", cb = function() shell:openPage("set_koreader") end }
+    rows[#rows + 1] = { icon = "info", title = "О Полке",
+        note = newer and "Есть новая версия: " .. Update.short(newer.version) or "Версия " .. Update.short(Update.current()) .. ", обновление, помощь",
+        cb = function() if Update.available() then Update.showSheet() else shell:openPage("about") end end }
+    for i, r in ipairs(rows) do
+        r.last = i == #rows
+        table.insert(vg, UI.listRow(cw, r))
     end
-    local vg = VerticalGroup:new{ align = "left" }
-    if total <= H then
-        shell.settings_page = nil
-        for _, w in ipairs(items) do table.insert(vg, w) end
-        return UI.pad(vg, { left = M, right = M }) -- everything fits (portrait)
-    end
-    -- Pages: where each starts, worked out from the heights.
-    local footer_h = UI.px(48)
-    local room = H - footer_h
-    local starts, used = { 1 }, 0
-    for i = 1, #items do
-        if used + heights[i] > room and used > 0 then
-            starts[#starts + 1] = i
-            used = 0
-        end
-        used = used + heights[i]
-    end
-    local page = math.min(shell.settings_page or 1, #starts)
-    shell.settings_page = page
-    local last = (starts[page + 1] or (#items + 1)) - 1
-    local shown = 0
-    for i = starts[page], last do
-        table.insert(vg, items[i])
-        shown = shown + heights[i]
-    end
-    local spare = room - shown
-    if spare > 0 then table.insert(vg, UI.vgap(spare)) end
-    local Tools = require("polka_tools")
-    table.insert(vg, Tools.pagerBar(cw, footer_h, string.format("%d / %d", page, #starts), page > 1, page < #starts,
-        function(delta)
-            shell.settings_page = page + delta
-            shell:refresh("ui")
-        end))
     return UI.pad(vg, { left = M, right = M })
 end
+
+-- Page hooks (polka_shell) -----------------------------------------------------------------
+
+local PAGES = {
+    settings = { "Настройки", mainPage }, set_reading = { "Чтение", readingPage }, set_screen = { "Экран", screenPage },
+    set_library = { "Библиотека", libraryPage }, set_koreader = { "KOReader", koreaderPage },
+}
+
+function SettingsPage.pageTitle(shell, id) return PAGES[id][1] end
+function SettingsPage.buildPage(shell, id, W, H) return PAGES[id][2](shell, W, H) end
 
 return SettingsPage

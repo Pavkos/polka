@@ -421,7 +421,8 @@ function Books:info(rec)
             status = summary and summary.status or "reading"
             percent = ds:readSetting("percent_finished")
         end
-        if status == "complete" then percent = 1 end
+        if status == "complete" then percent = 1
+        elseif status == "reading" and not percent then status = "new" end -- settings without a place: never opened here
         rec.status, rec.percent = status, percent
         rec._progress = true
     end
@@ -449,8 +450,8 @@ function Books:current()
         local rec = self:record(path)
         if not rec.article then
             self:info(rec)
-            if rec.status ~= "complete" then return rec end
-            last = last or rec
+            if rec.status ~= "complete" and rec.status ~= "abandoned" then return rec end
+            last = last or (rec.status == "complete" and rec or nil)
         end
     end
     return last
@@ -460,8 +461,8 @@ function Books:recent(limit, exclude)
     local out = {}
     for _, path in ipairs(self.hist or {}) do
         local rec = path ~= exclude and self:record(path)
-        if rec and not rec.article then
-            out[#out + 1] = self:info(rec)
+        if rec and not rec.article and self:info(rec).status ~= "abandoned" then
+            out[#out + 1] = rec
             if #out >= limit then break end
         end
     end
@@ -635,6 +636,7 @@ function Books:finishInfo(path)
                 c.md5 = ds:readSetting("partial_md5_checksum")
                 c.copy = ds:readSetting("polka_copy")
                 c.quotes = Books.quotesFrom(ds:readSetting("annotations"))
+                c.bookmarks = Books.bookmarksFrom(ds:readSetting("annotations"))
             end
         end
         self._finish[path] = c
@@ -662,8 +664,26 @@ function Books.quotesFrom(annotations)
     return out
 end
 
+-- Page bookmarks from the same list: the entries nothing is drawn for.
+function Books.bookmarksFrom(annotations)
+    if type(annotations) ~= "table" then return nil end
+    local out = {}
+    for i, a in ipairs(annotations) do
+        if type(a) == "table" and not a.drawer and a.page then
+            out[#out + 1] = {
+                note = type(a.note) == "string" and a.note:match("%S") and a.note or nil,
+                chapter = type(a.chapter) == "string" and a.chapter ~= "" and a.chapter or nil,
+                datetime = type(a.datetime) == "string" and a.datetime or "",
+                page = a.page, pageno = tonumber(a.pageno), order = i, bookmark = true,
+            }
+        end
+    end
+    return out
+end
+
 -- Every book from the reading history marked as finished, the most recently
--- finished first: { path, date = "YYYY-MM-DD" or nil, info = finishInfo }.
+-- finished first: { path, date = "YYYY-MM-DD" or nil, info = finishInfo }. Saved pages are
+-- not books: the goal, the year and the card do not count them.
 -- Checked again only when books may have changed (a new scan, a status change).
 function Books:finished()
     if self._fin_list and self._fin_gen == self.generation then
@@ -672,7 +692,7 @@ function Books:finished()
     local out = {}
     for i, path in ipairs(self.hist or {}) do
         local f = self:finishInfo(path)
-        if f.status == "complete" then
+        if f.status == "complete" and not Books.isArticlePath(path) then
             out[#out + 1] = { path = path, date = f.date, info = f, order = i }
         end
     end

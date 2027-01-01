@@ -157,8 +157,7 @@ schedulePoll = function(shell, pair)
                 Web.adopt(res.token, res.card, pair.site)
                 if shell.shown then
                     -- the card's page, as the phone shows it too
-                    shell.page = { id = "site", opts = {} }
-                    shell:refresh("ui")
+                    shell:replacePage("site")
                 end
                 return
             elseif res.status == "expired" then
@@ -511,7 +510,7 @@ function Site.suspendPage(shell, id)
     end
 end
 
--- From the list of tools: the card's page, or connecting.
+-- From Настройки or «Добавить»: the card's page, or connecting.
 function Site.open(shell)
     shell:openPage(Web.configured() and "site" or "connect")
 end

@@ -2,21 +2,20 @@
 --[[--
 Polka: the shell.
 
-A full-screen widget shown on top of KOReader's file manager: a status line,
-tabs (Главная · Библиотека · Статистика), search and settings. Opening a
-book closes it; closing the book brings it back.
+A full-screen widget shown on top of KOReader's file manager. The same frame as on the iPhone
+and an Xteink: the name of the section with Настройки on its right, and the four sections
+(Главная · Библиотека · Статистика · Цитаты) with the search along the bottom. Everything else is
+a page over them, with a cross that leads back. Opening a book closes the shell; closing the
+book brings it back.
 ]]
 
 local Blitbuffer = require("ffi/blitbuffer")
-local ButtonDialog = require("ui/widget/buttondialog")
 local Device = require("device")
-local DocSettings = require("docsettings")
 local Event = require("ui/event")
 local FrameContainer = require("ui/widget/container/framecontainer")
 local Geom = require("ui/geometry")
 local GestureRange = require("ui/gesturerange")
 local HorizontalGroup = require("ui/widget/horizontalgroup")
-local IconWidget = require("ui/widget/iconwidget")
 local InputContainer = require("ui/widget/container/inputcontainer")
 local InputDialog = require("ui/widget/inputdialog")
 local UIManager = require("ui/uimanager")
@@ -32,8 +31,7 @@ local Home = require("polka_home")
 local Library = require("polka_library")
 local Pages = require("polka_pages")
 local StatsPage = require("polka_statspage")
-local SettingsPage = require("polka_settingspage")
-local Tools = require("polka_tools")
+local Quotes = require("polka_quotes")
 
 local Shell = InputContainer:extend{
     name = "polka_shell",
@@ -43,14 +41,21 @@ local Shell = InputContainer:extend{
 }
 
 Shell.TABS = {
-    { id = "home", label = "Главная" },
-    { id = "library", label = "Библиотека" },
-    { id = "stats", label = "Статистика" },
-    { id = "tools", label = "Инструменты" },
+    { id = "home", label = "Главная", icon = "home" },
+    { id = "library", label = "Библиотека", icon = "books" },
+    { id = "stats", label = "Статистика", icon = "stats" },
+    { id = "quotes", label = "Цитаты", icon = "quote" },
 }
-
--- Статистика has views of its own: overview, card (формуляр), badges.
-Shell.stats_view = "overview"
+-- Pages over a section, by the module that draws them: pageTitle(shell, id),
+-- buildPage(shell, id, W, H) and, when there is need, leavePage, suspendPage, swipePage.
+Shell.PAGES = {
+    settings = "polka_settingspage", set_reading = "polka_settingspage", set_screen = "polka_settingspage",
+    set_library = "polka_settingspage", set_koreader = "polka_settingspage",
+    about = "polka_about", site = "polka_site", connect = "polka_site",
+    add = "polka_tools", transfer = "polka_tools", opds = "polka_tools", instapaper = "polka_tools",
+    filter = "polka_filterpage", book = "polka_bookpage",
+    card = "polka_statspage", badges = "polka_statspage", quote = "polka_quotes",
+}
 
 function Shell:init()
     self.dimen = Geom:new{ x = 0, y = 0, w = Screen:getWidth(), h = Screen:getHeight() }
@@ -58,8 +63,13 @@ function Shell:init()
         PolkaSwipe = { GestureRange:new{ ges = "swipe", range = self.dimen } },
     }
     self.lib = {}
+    self.pages = {}
     self:librarySection(self.tab == "articles")
     if self.tab == "articles" then self.tab = "library" end
+    if Shell.PAGES[self.tab] then -- a page was asked for: it opens over «Главная»
+        self:pushPage(self.tab)
+        self.tab = "home"
+    end
     Books:scan()
     self:build()
 end
@@ -67,7 +77,7 @@ end
 -- Layout --------------------------------------------------------------------
 
 function Shell:margin()
-    return UI.px(18)
+    return UI.px(28)
 end
 
 function Shell:statusWidget()
@@ -76,73 +86,62 @@ function Shell:statusWidget()
     return UI.pad(UI.statusRow(W - 2 * M), { left = M, right = M, top = UI.px(4) })
 end
 
-function Shell:tabsWidget()
-    local W = self.dimen.w
-    local M = self:margin()
-    local tabs = HorizontalGroup:new{ align = "top" }
-    local underline_h = UI.px(3)
-    for _, t in ipairs(Shell.TABS) do
-        local active = self.tab == t.id
-        local label = UI.text{
-            text = t.label,
-            family = active and "sans_bold" or "sans",
-            size = 17,
-            color = active and UI.C.ink or UI.C.text2,
-        }
-        local lw = label:getSize().w
-        local col = VerticalGroup:new{
-            align = "left",
-            UI.vgap(UI.px(8)),
-            label,
-            UI.vgap(UI.px(6)),
-            active and UI.hline(lw, UI.C.ink, underline_h) or UI.vgap(underline_h),
-        }
-        table.insert(tabs, UI.tap(UI.pad(col, { right = UI.px(17) }), function() self:switchTab(t.id) end))
-    end
-    local icon_size = UI.px(28)
-    local function iconButton(icon, active, cb, pad_right, news)
-        local picture = IconWidget:new{ icon = icon, width = icon_size, height = icon_size }
-        if news then
-            picture = UI.OverlapGroup:new{
-                dimen = Geom:new{ w = icon_size, h = icon_size },
-                picture,
-                UI.canvas(icon_size, icon_size, function(bb, x, y, w)
-                    local r = UI.px(4)
-                    bb:paintCircle(x + w - r, y + r, r + UI.px(2), UI.C.paper)
-                    bb:paintCircle(x + w - r, y + r, r, UI.C.ink)
-                end),
-            }
-        end
-        local col = VerticalGroup:new{
-            align = "center",
-            UI.vgap(UI.px(10)),
+-- A round place for the finger with an icon in it; `dot`: there is news behind it.
+local function iconButton(name, cb, dot)
+    local size, box = UI.px(27), UI.px(44)
+    local picture = UI.glyph(name, 27)
+    if dot then
+        picture = UI.OverlapGroup:new{
+            dimen = Geom:new{ w = size, h = size },
             picture,
-            UI.vgap(UI.px(7)),
-            active and UI.hline(icon_size + UI.px(10), UI.C.ink, underline_h) or UI.vgap(underline_h),
+            UI.canvas(size, size, function(bb, x, y, w)
+                local r = UI.px(4)
+                bb:paintCircle(x + w - r, y + r, r + UI.px(2), UI.C.paper)
+                bb:paintCircle(x + w - r, y + r, r, UI.C.ink)
+            end),
         }
-        return UI.tap(UI.pad(col, { left = UI.px(12), right = pad_right or 0 }), cb)
     end
-    local icons = HorizontalGroup:new{
-        align = "bottom",
-        iconButton("appbar.search", false, function() self:search() end, UI.px(12)),
-        -- a dot: there is a newer Polka («Версия» in Настройки says which)
-        iconButton("appbar.settings", self.tab == "settings", function() self:switchTab("settings") end, nil,
-            require("polka_update").available() ~= nil),
-    }
-    -- Bottom-align both sides so the active underline sits on one line.
-    local th, ih = tabs:getSize().h, icons:getSize().h
-    if th < ih then
-        tabs = VerticalGroup:new{ align = "left", UI.vgap(ih - th), tabs }
-    elseif ih < th then
-        icons = VerticalGroup:new{ align = "right", UI.vgap(th - ih), icons }
+    return UI.tap(UI.center(box, box, picture), cb)
+end
+
+-- The name of the section and, on its right, what belongs to it: «+» in the library, Настройки.
+function Shell:titleRow(title, buttons, back)
+    local W, M = self.dimen.w, self:margin()
+    local right = HorizontalGroup:new{ align = "center" }
+    for i, b in ipairs(buttons) do
+        if i > 1 then table.insert(right, UI.hgap(UI.px(4))) end
+        table.insert(right, b)
     end
-    local h = math.max(th, ih)
-    local row = UI.split(W - 2 * M, tabs, icons, h)
-    return VerticalGroup:new{
-        align = "left",
-        UI.pad(row, { left = M, right = M }),
-        UI.hline(W, UI.C.line, UI.px(1)),
-    }
+    local w = W - M - (M - UI.px(8))
+    local room = w - right:getSize().w - UI.px(10)
+    local left
+    if back then -- a page opened from another page: back to that one
+        left = UI.tap(UI.pad(HorizontalGroup:new{ align = "center", UI.glyph("left", 26), UI.hgap(UI.px(8)),
+            UI.text{ text = title, family = "serif_bold", size = 26, max_width = room - UI.px(34) } }, { right = UI.px(20) }), back)
+    else
+        left = UI.text{ text = title, family = "serif_bold", size = 32, max_width = room }
+    end
+    return UI.pad(UI.split(w, left, right, UI.px(48)), { left = M, right = M - UI.px(8), top = UI.px(2) })
+end
+
+-- The sections along the bottom, and the search.
+function Shell:navBar()
+    local W, H = self.dimen.w, UI.px(78)
+    local pad, gap, round = UI.px(18), UI.px(4), UI.px(56)
+    local w = math.floor((W - 2 * pad - round - 4 * gap) / #Shell.TABS)
+    local row = HorizontalGroup:new{ align = "center", UI.hgap(pad) }
+    for _, t in ipairs(Shell.TABS) do
+        local on = self.tab == t.id
+        local color = on and UI.C.ink or UI.C.text2
+        table.insert(row, UI.tap(UI.center(w, H, VerticalGroup:new{ align = "center",
+            UI.glyph(on and t.icon .. "_on" or t.icon, 28, color), UI.vgap(UI.px(4)),
+            UI.text{ text = t.label, size = 13, family = on and "sans_bold" or "sans", color = color, max_width = w } }),
+            function() self:switchTab(t.id) end))
+        table.insert(row, UI.hgap(gap))
+    end
+    table.insert(row, UI.tap(FrameContainer:new{ bordersize = 0, padding = 0, margin = 0, background = UI.C.ink, radius = math.floor(round / 2),
+        width = round, height = round, UI.center(round, round, UI.glyph("search", 28, UI.C.paper)) }, function() self:search() end))
+    return VerticalGroup:new{ align = "left", UI.hline(W), row }
 end
 
 -- KOReader doesn't protect scheduled tasks and event handlers: an error
@@ -152,16 +151,6 @@ local function guard(label, fn, ...)
     if not ok then logger.err("Polka:", label, err) end
     return ok
 end
-
--- Pages: whole screens of their own (the site, connecting it, about Polka),
--- with "‹ Title" where the tabs are. Each lives in a module with
--- pageTitle(shell, id), buildPage(shell, id, W, H) and, optionally,
--- leavePage(shell, id) and suspendPage(shell, id).
-Shell.PAGES = {
-    site = "polka_site",
-    connect = "polka_site",
-    about = "polka_about",
-}
 
 local function pageModule(id)
     local name = Shell.PAGES[id]
@@ -174,35 +163,40 @@ local function pageModule(id)
     return mod
 end
 
--- "‹ Подключить сайт": the back arrow and the page's title, under a rule.
-function Shell:pageHeader(title)
-    local W = self.dimen.w
-    local arrow = UI.center(UI.px(44), UI.px(44), require("polka_icons").widget("chev_left", UI.px(26),
-        { stroke = math.max(2, UI.px(2)) }))
-    local back = UI.tap(UI.pad(HorizontalGroup:new{
-        align = "center",
-        arrow,
-        UI.hgap(UI.px(6)),
-        UI.text{ text = title, family = "serif_bold", size = 26, max_width = W - UI.px(100) },
-        UI.hgap(UI.px(24)),
-    }, { left = UI.px(16), top = UI.px(4), bottom = UI.px(12) }), function() self:closePage() end)
-    return VerticalGroup:new{
-        align = "left",
-        back,
-        UI.hline(W, UI.C.line, UI.px(1)),
-    }
+-- A page is asked to do something it may know nothing of.
+function Shell:callPage(name, ...)
+    local mod = self.page and pageModule(self.page.id)
+    if not mod or not mod[name] then return nil end
+    local ok, res = pcall(mod[name], self, self.page.id, ...)
+    if not ok then logger.err("Polka:", self.page.id, name, res) end
+    return ok and res
 end
 
 function Shell:buildTree(W, H)
     local status_holder = FrameContainer:new{ bordersize = 0, padding = 0, self:statusWidget() }
     local page_mod = self.page and pageModule(self.page.id)
-    if self.page and not page_mod then self.page = nil end
-    local header = VerticalGroup:new{
-        align = "left",
-        status_holder,
-        page_mod and self:pageHeader(page_mod.pageTitle(self, self.page.id)) or self:tabsWidget(),
-    }
-    local content_h = H - header:getSize().h
+    while self.page and not page_mod do
+        self:popPage()
+        page_mod = self.page and pageModule(self.page.id)
+    end
+    local title, nav
+    if page_mod then
+        local deeper = #self.pages > 1
+        title = self:titleRow(page_mod.pageTitle(self, self.page.id),
+            deeper and {} or { iconButton("close", function() self:closePage() end) },
+            deeper and function() self:closePage() end or nil)
+    else
+        local buttons = {}
+        if self.tab == "library" then buttons[1] = iconButton("plus", function() self:openPage("add") end) end
+        -- a dot: there is a newer Polka («О Полке» in Настройки says which)
+        buttons[#buttons + 1] = iconButton("gear", function() self:openPage("settings") end, require("polka_update").available() ~= nil)
+        local label
+        for _, t in ipairs(Shell.TABS) do if t.id == self.tab then label = t.label end end
+        title = self:titleRow(label or "Полка", buttons)
+        nav = self:navBar()
+    end
+    local header = VerticalGroup:new{ align = "left", status_holder, title }
+    local content_h = H - header:getSize().h - (nav and nav:getSize().h or 0)
     local ok, content = pcall(function()
         if page_mod then
             return page_mod.buildPage(self, self.page.id, W, content_h)
@@ -210,15 +204,13 @@ function Shell:buildTree(W, H)
             return Library.build(self, W, content_h)
         elseif self.tab == "stats" then
             return StatsPage.build(self, W, content_h)
-        elseif self.tab == "settings" then
-            return SettingsPage.build(self, W, content_h)
-        elseif self.tab == "tools" then
-            return Tools.build(self, W, content_h)
+        elseif self.tab == "quotes" then
+            return Quotes.build(self, W, content_h)
         end
         return Home.build(self, W, content_h)
     end)
     if not ok then
-        logger.err("Polka: failed to build", self.tab, content)
+        logger.err("Polka: failed to build", self.page and self.page.id or self.tab, content)
         content = UI.pad(UI.para{ text = "Не получилось показать этот экран.\n\n" .. tostring(content),
                                  width = W - 2 * self:margin(), size = 15, color = UI.C.text2 },
                          { left = self:margin(), right = self:margin(), top = UI.px(24) })
@@ -230,7 +222,12 @@ function Shell:buildTree(W, H)
         background = Blitbuffer.COLOR_WHITE,
         width = W,
         height = H,
-        VerticalGroup:new{ align = "left", header, content },
+        VerticalGroup:new{
+            align = "left",
+            header,
+            FrameContainer:new{ bordersize = 0, padding = 0, margin = 0, width = W, height = content_h, content },
+            nav,
+        },
     }, status_holder
 end
 
@@ -416,12 +413,7 @@ end
 
 function Shell:onSuspend()
     self:unscheduleClock()
-    if self.page then
-        local mod = pageModule(self.page.id)
-        if mod and mod.suspendPage then guard("page suspend", mod.suspendPage, self, self.page.id) end
-    elseif self.tab == "tools" then
-        guard("tools suspend", Tools.suspend, self)
-    end
+    self:callPage("suspendPage")
 end
 
 function Shell:onNetworkConnected() if self.shown then self:refresh("ui") end end
@@ -437,79 +429,80 @@ end
 
 -- What was new on the view being left (stamps, badges) counts as seen now.
 function Shell:leaveView()
-    if self.page then
-        local mod = pageModule(self.page.id)
-        if mod and mod.leavePage then guard("page leave", mod.leavePage, self, self.page.id) end
-        return
-    end
+    if self.page then return self:callPage("leavePage") end
     if self.tab == "library" then
         self.lib._order = nil
     elseif self.tab == "stats" then
         guard("stats leave", StatsPage.leave, self)
-    elseif self.tab == "tools" then
-        guard("tools leave", Tools.leave, self)
-        self.tools_view = nil -- coming back to the tab shows the list of tools
+    elseif self.tab == "quotes" then
+        guard("quotes leave", Quotes.leave, self)
     end
 end
 
--- A page over the current tab; «‹» brings the tab back as it was.
+function Shell:pushPage(id, opts)
+    self.pages[#self.pages + 1] = { id = id, opts = opts or {} }
+    self.page = self.pages[#self.pages]
+end
+
+function Shell:popPage()
+    table.remove(self.pages)
+    self.page = self.pages[#self.pages]
+end
+
+-- A page over the section, or over another page; closing it brings back what was under it.
 function Shell:openPage(id, opts)
     if self.page then self:leaveView() end
-    self.page = { id = id, opts = opts or {} }
+    self:pushPage(id, opts)
+    self:refresh("ui")
+end
+
+-- The same place, another page: the code has worked, and the card is shown.
+function Shell:replacePage(id, opts)
+    self:leaveView()
+    self:popPage()
+    self:pushPage(id, opts)
     self:refresh("ui")
 end
 
 function Shell:closePage()
     if not self.page then return end
     self:leaveView()
-    local back = self.page.opts and self.page.opts.back
-    self.page = nil
-    if back then
-        self:openPage(back)
-        return
-    end
+    self:popPage()
     self:refresh("ui")
+end
+
+function Shell:closePages()
+    if self.page then self:leaveView() end
+    self.pages, self.page = {}, nil
 end
 
 function Shell:switchTab(id)
     if id == "articles" then return self:openLibrary{ articles = true } end
+    if id == "tools" then id = "add" end -- what a gesture set up for an older Polka asks for
+    if Shell.PAGES[id] then return self:openPage(id) end
     if self.page then
-        self:leaveView()
-        self.page = nil
+        self:closePages()
         if self.tab == id then return self:refresh("ui") end
     end
-    if id == "tools" and self.tab == "tools" and self.tools_view then
-        return self:closeTool() -- the active tab again: back to the list of tools
-    end
-    if self.tab == id and id ~= "library" then return end
-    if id == "library" and self.tab == "library" then
-        -- Tapping the active tab again resets filters, like Kindle's Library.
-        if self.lib.articles then self:librarySection(false) end
-        self.lib.shelf, self.lib.query, self.lib.page = "*", nil, 1
+    if self.tab == id and id == "home" then return end
+    if self.tab == id then
+        -- The open section once more: back to its beginning.
+        if id == "library" then
+            if self.lib.articles then self:librarySection(false) end
+            self.lib.shelf, self.lib.query, self.lib.filter, self.lib.page = "*", nil, "all", 1
+        end
     end
     self:leaveView()
     self.tab = id
     self:refresh("ui") -- partial e-ink update: quick, no black flash
 end
 
--- Инструменты: nil is the list, otherwise one of Tools.ITEMS (with its own state).
 function Shell:openTool(id)
-    self:leaveView()
-    self.tools_view = id
-    self.tool_page = 1
-    self:refresh("ui")
+    self:openPage(id)
 end
 
 function Shell:closeTool()
-    self:openTool(nil)
-end
-
-function Shell:setStatsView(view)
-    if self.stats_view == view then return end
-    self:leaveView()
-    self.stats_view = view
-    self.card_page = 1
-    self:refresh("ui")
+    self:closePage()
 end
 
 function Shell:onPolkaShow(tab)
@@ -537,6 +530,7 @@ function Shell:openLibrary(opts)
     if opts.filter then self.lib.filter = opts.filter end
     if opts.query ~= nil then self.lib.query = opts.query ~= "" and opts.query or nil end
     self.lib.page = opts.page or 1
+    self:closePages()
     if self.tab ~= "library" then self:leaveView() end
     self.tab = "library"
     self:refresh("ui") -- partial e-ink update: quick, no black flash
@@ -549,33 +543,26 @@ end
 
 function Shell:_swipe(ges)
     local dir = ges and ges.direction
-    if self.page then return true end -- a page has no neighbours
-    if self.tab == "library" then
-        if dir == "west" then return Library.turn(self, 1) end
-        if dir == "east" then return Library.turn(self, -1) end
+    if dir ~= "west" and dir ~= "east" then return true end
+    local delta = dir == "west" and 1 or -1
+    if self.page then
+        self:callPage("swipePage", dir)
+        return true
     end
-    if self.tab == "stats" and self.stats_view == "card" and (self.card_pages or 1) > 1 then
-        if dir == "west" then return StatsPage.turn(self, 1) end
-        if dir == "east" then return StatsPage.turn(self, -1) end
-    end
-    if self.tab == "tools" and self.tools_view then
-        -- Inside a tool, swipes page through its list (or do nothing).
-        if dir == "west" or dir == "east" then return Tools.swipe(self, dir) end
-    end
-    if dir == "west" or dir == "east" then
-        local order = { "home", "library", "stats", "tools" }
-        for i, id in ipairs(order) do
-            if id == self.tab then
-                local j = i + (dir == "west" and 1 or -1)
-                if order[j] then self:switchTab(order[j]) end
-                return true
-            end
+    if self.tab == "library" then return Library.turn(self, delta) end
+    if self.tab == "quotes" then return Quotes.swipe(self, dir) end
+    for i, t in ipairs(Shell.TABS) do
+        if t.id == self.tab then
+            local beside = Shell.TABS[i + delta]
+            if beside then self:switchTab(beside.id) end
+            return true
         end
     end
     return true
 end
 
 function Shell:search()
+    if self.tab == "quotes" and not self.page then return Quotes.search(self) end
     local dialog
     dialog = InputDialog:new{
         title = "Поиск в библиотеке",
@@ -630,33 +617,9 @@ function Shell:showInFolder(path)
     end
 end
 
+-- «Книга»: what can be done with a book, from any list of books.
 function Shell:bookActions(rec)
-    local dialog
-    local function close() UIManager:close(dialog) end
-    local function changed()
-        Books:invalidate(rec.path)
-        self:refresh("ui")
-    end
-    local ds_or_file = DocSettings:hasSidecarFile(rec.path) and DocSettings:open(rec.path) or rec.path
-    local buttons = {
-        filemanagerutil.genStatusButtonsRow(ds_or_file, function() close(); changed() end),
-        {
-            filemanagerutil.genBookInformationButton(ds_or_file, nil, close),
-            filemanagerutil.genBookCoverButton(rec.path, nil, close),
-        },
-        {
-            { text = "Показать в папке", callback = function() close(); self:showInFolder(rec.path) end },
-            { text = "Читать", callback = function() close(); self:openBook(rec.path) end },
-        },
-    }
-    local title = rec.title or rec.name
-    if rec.authors and rec.authors ~= "" then title = title .. "\n" .. rec.authors end
-    dialog = ButtonDialog:new{
-        title = title,
-        title_align = "center",
-        buttons = buttons,
-    }
-    UIManager:show(dialog)
+    self:openPage("book", { path = rec.path })
 end
 
 -- System actions used by the settings page ---------------------------------------

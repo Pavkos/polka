@@ -418,7 +418,8 @@ function Sync.history(by_path, sent, hl_seen, hl_ids)
                     local id = f.md5 or (by_path[path] and by_path[path].md5)
                     if id then
                         local row = {
-                            id = id, status = f.status or "reading", percent = f.percent,
+                            id = id, status = (f.status == nil or f.status == "reading") and not f.percent and "new" or f.status or "reading",
+                            percent = f.percent,
                             finished = f.status == "complete" and f.date or nil,
                             last_open = tonumber(item.time), pages = f.pages,
                         }

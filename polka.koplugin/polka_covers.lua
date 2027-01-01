@@ -66,6 +66,22 @@ function Covers.widget(rec, w, h)
     return BottomContainer:new{ dimen = Geom:new{ w = w, h = h }, content }
 end
 
+-- The same with a word in its corner: «31 %», white on black.
+function Covers.badged(rec, w, h, text)
+    local cover = Covers.widget(rec, w, h)
+    if not text then return cover end
+    local border = UI.px(1)
+    local bb = Books:cover(rec.path, w - 2 * border, h - 2 * border)
+    local cw = bb and bb:getWidth() + 2 * border or w
+    local ch = bb and bb:getHeight() + 2 * border or h
+    local label = FrameContainer:new{ bordersize = 0, padding = 0, margin = 0, background = UI.C.ink,
+        padding_left = UI.px(7), padding_right = UI.px(7), padding_top = UI.px(2), padding_bottom = UI.px(2),
+        UI.text{ text = text, size = 15, family = "sans_bold", color = UI.C.paper } }
+    local lw = label:getSize().w
+    return UI.OverlapGroup:new{ dimen = Geom:new{ w = w, h = h }, cover,
+        UI.pad(label, { left = math.floor((w - cw) / 2) + math.max(0, cw - lw), top = h - ch }) }
+end
+
 -- A typeset cover for a book known only by title and author (OPDS, Instapaper).
 function Covers.placeholder(info, w, h)
     return placeholder({ title = info.title, authors = info.authors }, w, h)

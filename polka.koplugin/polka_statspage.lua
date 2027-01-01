@@ -2,20 +2,16 @@
 --[[--
 Polka: Статистика.
 
-Three views behind a segmented switch:
-  Обзор     three big numbers, this week as bars, the weekly challenge, the
-            last year as a calendar heatmap and a few records;
-  Формуляр  the reader's library card: rank, and every finished book with
-            its "ПРОЧИТАНО" stamp;
-  Значки    thirty badges, one theme per row.
-New stamps and badges are marked only here (a dot on the switch, "новый"
-under a badge) and count as seen once their view is left.
+One screen: three numbers, the last seven days, a few facts and the days of the last months. With
+a card it speaks of the whole Polka, the same numbers as on the iPhone and the site, and «Этот
+Kindle» is the other side of the switch. Two pages open from it:
+  Формуляр  the reader's library card: rank, and every finished book with its «ПРОЧИТАНО» stamp;
+  Значки    thirty badges of this reader, one theme per row.
 ]]
 
 local Dev = require("polka_device")
 local Geom = require("ui/geometry")
 local HorizontalGroup = require("ui/widget/horizontalgroup")
-local OverlapGroup = require("ui/widget/overlapgroup")
 local SpinWidget = require("ui/widget/spinwidget")
 local UIManager = require("ui/uimanager")
 local VerticalGroup = require("ui/widget/verticalgroup")
@@ -26,7 +22,7 @@ local A = require("polka_achievements")
 local Art = require("polka_art")
 local Books = require("polka_books")
 local Stats = require("polka_stats")
-local Shared = require("polka_shared")
+local Totals = require("polka_totals")
 local UI = require("polka_ui")
 
 local StatsPage = {}
@@ -77,97 +73,49 @@ local function dot(color)
     return UI.canvas(d, d, function(bb, x, y, w) bb:paintCircle(x + floor(w / 2), y + floor(w / 2), floor(w / 2), color) end)
 end
 
--- Обзор · Формуляр · Значки
-StatsPage.VIEWS = {
-    { id = "overview", label = "Обзор" },
-    { id = "card", label = "Формуляр" },
-    { id = "badges", label = "Значки" },
-}
+-- The week and the month -------------------------------------------------------------
 
-local function segments(shell, cw, dots)
-    return UI.segments(cw, StatsPage.VIEWS, shell.stats_view or "overview", function(id) shell:setStatsView(id) end, dots)
-end
-
--- Обзор ---------------------------------------------------------------------------
-
-local function bigNumber(value, caption, w, cb)
-    local group = VerticalGroup:new{
-        align = "left",
-        UI.text{ text = value, family = "serif_bold", size = 34, max_width = w },
-        UI.vgap(UI.px(2)),
-        UI.text{ text = caption, size = 14, color = UI.C.text2, max_width = w },
+-- «За 30 дней ›»: how the days went, this week by the one before.
+local function monthSheet(t)
+    local n = #t.days
+    local r = Stats.periods(function(age) local d = t.days[n - age]; return d and d.seconds or 0 end)
+    local rows = {
+        { "Последние 7 дней", UI.duration(r.week) },
+        { "Предыдущие 7 дней", UI.duration(r.previous) },
+        "-",
+        { "Последние 30 дней", UI.duration(r.total) },
+        { "Дней с чтением", tostring(r.active) },
+        { "В среднем за день чтения", UI.duration(r.average) },
     }
-    local box = UI.left(w, group)
-    if cb then return UI.tap(box, cb) end
-    return box
-end
-
-local function heroRow(shell, s, cw, finished)
-    local col_w = floor(cw / 3)
-    local today = s.today >= 60 and UI.duration(s.today, false) or "0 мин"
-    local g = goal()
-    return HorizontalGroup:new{
-        align = "top",
-        bigNumber(today, "сегодня", col_w),
-        bigNumber(tostring(s.streak), UI.plural(s.streak, "день подряд", "дня подряд", "дней подряд"), col_w),
-        bigNumber(string.format("%d из %d", finished, g), "книг за " .. thisYear() .. " год", cw - 2 * col_w,
-            function() StatsPage.editGoal(shell) end),
-    }
-end
-
-local function comparison(cw, label, summary, seconds)
-    return UI.tap(header(cw, label, summary .. "  ›"), function()
-        local r = Stats.periods(seconds)
-        local time = UI.duration
-        require("polka_sheet"):new{
-            title = "7 и 30 дней",
-            rows = {
-                { "Последние 7 дней", time(r.week) },
-                { "Предыдущие 7 дней", time(r.previous) },
-                "-",
-                { "Последние 30 дней", time(r.total) },
-                { "Дней с чтением", tostring(r.active) },
-                { "В среднем за день чтения", time(r.average) },
-                { "Лучший день", time(r.best) },
-            },
-            small = "День чтения засчитывается с одной минуты.",
-            buttons = { { text = "Закрыть" } },
-        }:show()
-    end)
-end
-
-local function weekChart(s, cw, chart_h)
-    local col_w = floor(cw / 7)
-    local bar_w = floor(col_w * 0.46)
-    local max_secs = 30 * 60
-    for _, d in ipairs(s.week) do
-        if d.secs > max_secs then max_secs = d.secs end
+    if t.stats then
+        rows[#rows + 1] = "-"
+        rows[#rows + 1] = { "Самая длинная серия за год", string.format("%d %s", t.stats.best_streak, UI.plural(t.stats.best_streak, "день", "дня", "дней")) }
+        rows[#rows + 1] = { "Страниц в час", string.format("≈\194\160%d", floor(t.stats.pages_per_hour + 0.5)) }
     end
+    require("polka_sheet"):new{ title = "7 и 30 дней", rows = rows, small = "День чтения засчитывается с одной минуты.",
+        buttons = { { text = "Закрыть" } } }:show()
+end
+
+-- Minutes of the last seven days, today the last and black.
+local function weekBars(days, cw, chart_h)
+    local n, gap = #days, UI.px(16)
+    local w = floor((cw - 6 * gap) / 7)
+    local top = 1
+    for i = math.max(1, n - 6), n do top = math.max(top, days[i].seconds) end
+    top = math.max(top, 20 * 60) -- a few minutes do not fill the whole height
     local row = HorizontalGroup:new{ align = "bottom" }
-    for i, d in ipairs(s.week) do
-        local h = 0
-        if d.secs > 0 then
-            h = math.max(UI.px(3), floor(chart_h * d.secs / max_secs + 0.5))
-        end
-        local bar = UI.canvas(bar_w, chart_h, function(bb, x, y, w, ch)
-            bb:paintRect(x, y + ch - UI.px(1), w, UI.px(1), UI.C.line)
-            if h > 0 then
-                bb:paintRect(x, y + ch - h, w, h, d.is_today and UI.C.ink or UI.C.mid)
-            end
-        end)
-        -- whole minutes, as in «сегодня» above
-        local value = d.secs >= 60 and tostring(floor(d.secs / 60)) or (d.future and "" or "·")
-        local col = VerticalGroup:new{
-            align = "center",
-            UI.text{ text = value, size = 12, color = d.is_today and UI.C.ink or UI.C.text3,
-                     family = d.is_today and "sans_bold" or "sans" },
-            UI.vgap(UI.px(4)),
-            bar,
-            UI.vgap(UI.px(6)),
-            UI.text{ text = UI.WEEKDAYS[i], size = 13, color = d.is_today and UI.C.ink or UI.C.text2,
-                     family = d.is_today and "sans_bold" or "sans" },
-        }
-        table.insert(row, UI.center(col_w, nil, col))
+    for age = 6, 0, -1 do
+        local d = days[n - age] or { seconds = 0 }
+        local today = age == 0
+        local h = d.seconds >= 60 and math.max(UI.px(3), floor(chart_h * d.seconds / top + 0.5)) or UI.px(1)
+        local y, m, day = tostring(d.date or ""):match("^(%d+)-(%d+)-(%d+)$")
+        local wday = y and (os.date("*t", os.time{ year = tonumber(y), month = tonumber(m), day = tonumber(day), hour = 12 }).wday + 5) % 7 + 1
+        local family, color = today and "sans_bold" or "sans", today and UI.C.ink or UI.C.text2
+        local bar = UI.canvas(w, h, function(bb, x, yy, ww, hh) bb:paintRect(x, yy, ww, hh, today and UI.C.ink or UI.C.mid) end)
+        if age < 6 then table.insert(row, UI.hgap(gap)) end
+        table.insert(row, VerticalGroup:new{ align = "center",
+            UI.text{ text = tostring(floor(d.seconds / 60)), size = 13.5, family = family, color = color }, UI.vgap(UI.px(3)), bar, UI.vgap(UI.px(4)),
+            UI.center(w, nil, UI.text{ text = wday and UI.WEEKDAYS[wday] or "", size = 13.5, family = family, color = color }) })
     end
     return row
 end
@@ -180,83 +128,34 @@ local function heatColor(secs)
     return UI.C.ink
 end
 
-local function heatmap(s, cw, no_legend)
-    local weeks = s.heat.weeks
-    local step = floor(cw / weeks)
-    local gap = math.max(1, floor(step * 0.2))
-    local cell = step - gap
-    local grid_w = step * weeks - gap
-    local grid_h = step * 7 - gap
-    local cells = s.heat.cells
-    local canvas = UI.canvas(grid_w, grid_h, function(bb, x, y)
+-- The days of the last months, a column for a week (Monday on top), as many weeks as fit the room.
+local function calendar(days, cw, room)
+    local n = #days
+    if n == 0 then return nil end
+    local y, m, d = days[n].date:match("^(%d+)-(%d+)-(%d+)$")
+    local today = os.time{ year = tonumber(y), month = tonumber(m), day = tonumber(d), hour = 12 }
+    local row = (os.date("*t", today).wday + 5) % 7 -- of today: 0 is Monday
+    local have = math.ceil((n - row - 1) / 7) + 1    -- whole weeks the days cover
+    local step = math.min(floor(room / 7), floor(cw / math.min(have, 26)))
+    if step < UI.px(8) then return nil end
+    local weeks = math.min(have, floor(cw / step))
+    local wide = cw / weeks -- the line is filled to its end
+    local gap = math.max(1, floor(step * 0.15))
+    local first -- the day of the top left corner
+    local map = UI.canvas(cw, step * 7 - gap, function(bb, x, yy)
         for w = 1, weeks do
-            for d = 1, 7 do
-                local c = cells[w][d]
-                if not c.future then
-                    bb:paintRect(x + (w - 1) * step, y + (d - 1) * step, cell, cell, heatColor(c.secs))
+            for r = 0, 6 do
+                local i = n - (weeks - w) * 7 - row + r
+                if i >= 1 and i <= n then
+                    local left = floor((w - 1) * wide)
+                    bb:paintRect(x + left, yy + r * step, floor(w * wide) - left - gap, step - gap, heatColor(days[i].seconds))
                 end
             end
         end
     end)
-    -- Month labels above the first column of each month. The newest month always
-    -- has its label (moved left to fit at the right edge); an older one that would
-    -- run into the label after it is left out.
-    local probe = UI.text{ text = "Ag", size = 11 }
-    local labels = OverlapGroup:new{ dimen = Geom:new{ w = grid_w, h = probe:getSize().h } }
-    probe:free()
-    local marks = {}
-    local prev_month
-    for w = 1, weeks do
-        local month = tonumber(os.date("%m", cells[w][1].t))
-        if prev_month and month ~= prev_month then
-            local text = UI.text{ text = UI.MONTHS_SHORT[month], size = 11, color = UI.C.text3 }
-            marks[#marks + 1] = { x = (w - 1) * step, text = text, w = text:getSize().w }
-        end
-        prev_month = month
-    end
-    local next_x = grid_w + UI.px(6)
-    for i = #marks, 1, -1 do
-        local m = marks[i]
-        local x = math.max(0, math.min(m.x, grid_w - m.w))
-        if i == #marks or x + m.w + UI.px(6) <= next_x then
-            table.insert(labels, UI.pad(m.text, { left = x }))
-            next_x = x
-        else
-            m.text:free()
-        end
-    end
-    if no_legend then return VerticalGroup:new{ align = "left", labels, UI.vgap(UI.px(4)), canvas } end
-    -- Legend.
-    local legend = HorizontalGroup:new{ align = "center",
-        UI.text{ text = "меньше", size = 11, color = UI.C.text3 }, UI.hgap(UI.px(6)) }
-    for _, secs in ipairs({ 0, 10 * 60, 20 * 60, 45 * 60, 90 * 60 }) do
-        table.insert(legend, UI.canvas(cell, cell, function(bb, x, y, w, h) bb:paintRect(x, y, w, h, heatColor(secs)) end))
-        table.insert(legend, UI.hgap(math.max(2, gap)))
-    end
-    table.insert(legend, UI.hgap(UI.px(4)))
-    table.insert(legend, UI.text{ text = "больше", size = 11, color = UI.C.text3 })
-    return VerticalGroup:new{
-        align = "left",
-        labels,
-        UI.vgap(UI.px(4)),
-        canvas,
-        UI.vgap(UI.px(8)),
-        UI.right(grid_w, legend),
-    }
-end
-
-local function dayLabel(key)
-    if not key then return "—" end
-    return A.formatDate(key) or key
-end
-
-local function tile(value, caption, w)
-    return UI.left(w, VerticalGroup:new{
-        align = "left",
-        UI.text{ text = value, family = "serif_bold", size = 22, max_width = w - UI.px(8) },
-        UI.vgap(UI.px(2)),
-        UI.text{ text = caption, size = 13, color = UI.C.text2, max_width = w - UI.px(8) },
-    })
+    first = days[math.max(1, n - (weeks - 1) * 7 - row)]
+    local month = tonumber(first.date:sub(6, 7))
+    return map, "с " .. UI.MONTHS_GEN[month]
 end
 
 local function noStats(cw)
@@ -278,155 +177,20 @@ local function stampDate(key)
     return string.format("%s.%s.%s", d, m, y)
 end
 
--- The week as seven segments: black for a day that counts, outlined today.
-local function daySegments(ch, w)
-    local gap = UI.px(4)
-    local seg = floor((w - 6 * gap) / 7)
-    local h = UI.px(7)
-    local bw = math.max(1, UI.px(1))
-    local bar = UI.canvas(seg * 7 + gap * 6, h, function(bb, x, y)
-        for i, day in ipairs(ch.days) do
-            local sx = x + (i - 1) * (seg + gap)
-            local color = UI.C.track
-            if day.ok then
-                color = UI.C.ink
-            elseif not day.counts then
-                color = UI.C.tint
-            elseif not day.future then
-                color = UI.C.line
-            end
-            bb:paintRect(sx, y, seg, h, color)
-            if day.today and not day.ok then bb:paintBorder(sx, y, seg, h, bw, UI.C.text2) end
-        end
-    end)
-    local labels = HorizontalGroup:new{ align = "top" }
-    for i, day in ipairs(ch.days) do
-        table.insert(labels, UI.center(seg, nil, UI.text{
-            text = UI.WEEKDAYS[i], size = 11,
-            family = day.today and "sans_bold" or "sans",
-            color = day.today and UI.C.ink or (day.counts and UI.C.text3 or UI.C.line),
-        }))
-        if i < 7 then table.insert(labels, UI.hgap(gap)) end
-    end
-    return VerticalGroup:new{ align = "left", bar, UI.vgap(UI.px(3)), labels }
-end
-
-local function challengeValue(ch, v)
-    if ch.unit == "time" then return UI.duration(v) end
-    return tostring(floor(v))
-end
-
-local function challengeStrip(ch, cw)
-    local vg = VerticalGroup:new{ align = "left" }
-    local note
+-- «4 из 5 дней», «выполнен · 3 недели подряд»: the challenge of the week in a line.
+local function challengeText(ch)
     if ch.done then
-        note = ch.streak > 1 and string.format("%d %s подряд", ch.streak, UI.plural(ch.streak, "неделя", "недели", "недель"))
-            or "выполнено"
-    else
-        note = string.format("осталось %d %s", ch.days_left, UI.plural(ch.days_left, "день", "дня", "дней"))
+        return ch.streak > 1 and string.format("выполнен · %d %s подряд", ch.streak, UI.plural(ch.streak, "неделя", "недели", "недель")) or "выполнен"
     end
-    table.insert(vg, header(cw, "Вызов недели", note))
-    table.insert(vg, UI.vgap(UI.px(6)))
-    local right_w = UI.px(128)
-    local left_w = cw - right_w
-    local left = VerticalGroup:new{ align = "left" }
-    table.insert(left, UI.text{ text = ch.title, family = "serif_bold", size = 19, max_width = left_w - UI.px(8) })
-    if ch.hint then
-        table.insert(left, UI.text{ text = ch.hint, size = 13, color = UI.C.text2, max_width = left_w - UI.px(8) })
-    end
-    if ch.days then
-        table.insert(left, UI.vgap(UI.px(8)))
-        table.insert(left, daySegments(ch, left_w - UI.px(16)))
-    elseif not ch.binary then
-        table.insert(left, UI.vgap(UI.px(10)))
-        table.insert(left, UI.bar(left_w - UI.px(16), UI.px(5), math.min(1, ch.value / math.max(1, ch.target))))
-    end
-    local right
-    if ch.done then
-        right = Art.stamp({ "ЗАЧТЕНО", stampDate(ch.done_day) or "" },
-            { size = 11, seed = Art.seed("week" .. tostring(ch.done_day)), color = STAMP_COLOR })
-    elseif not ch.binary then
-        right = VerticalGroup:new{
-            align = "right",
-            UI.text{ text = challengeValue(ch, math.min(ch.value, ch.target)), family = "serif_bold", size = ch.unit == "time" and 19 or 24 },
-            UI.text{ text = "из " .. challengeValue(ch, ch.target), size = 13, color = UI.C.text2 },
-        }
-    end
-    local lh = left:getSize().h
-    local row = HorizontalGroup:new{ align = "center", UI.left(left_w, left) }
-    if right then
-        local rh = math.max(lh, right:getSize().h)
-        table.insert(row, UI.right(right_w, UI.center(right:getSize().w, rh, right)))
-    end
-    table.insert(vg, row)
-    return vg
+    if ch.binary then return string.format("осталось %d %s", ch.days_left, UI.plural(ch.days_left, "день", "дня", "дней")) end
+    if ch.unit == "time" then return UI.duration(ch.value) .. " из " .. UI.duration(ch.target) end
+    local text = string.format("%d из %d", floor(ch.value), floor(ch.target))
+    return ch.days and text .. " " .. UI.plural(ch.target, "дня", "дней", "дней") or text
 end
 
--- How the overview gives way on a short screen (600×800): less air first, then a lower chart,
--- then no legend under the year.
-local FIT = {
-    { gap = 20, sub = 8, chart = 62 },
-    { gap = 14, sub = 6, chart = 50 },
-    { gap = 9, sub = 4, chart = 40, no_legend = true },
-}
-local fits = {} -- the step that fits a screen, so a repaint does not try them again
-
-local function overviewAt(fit, shell, s, model, cw)
-    local vg = VerticalGroup:new{ align = "left" }
-    local function add(w) table.insert(vg, w) end
-    local finished = Books:finishedThisYear()
-    local gap, sub = UI.px(fit.gap), UI.px(fit.sub)
-
-    add(UI.vgap(math.min(gap, UI.px(12))))
-    add(heroRow(shell, s, cw, finished))
-    add(UI.vgap(UI.px(10)))
-    add(UI.bar(cw, UI.px(4), math.min(1, finished / goal())))
-
-    add(UI.vgap(gap))
-    add(comparison(cw, "Эта неделя", UI.duration(s.week_total) .. " · 7 и 30 дней", function(age)
-        local d = s.raw.days[s.today_day - age]
-        return d and d.secs or 0
-    end))
-    add(UI.vgap(sub))
-    add(weekChart(s, cw, UI.px(fit.chart)))
-
-    local ch = model and model.challenge
-    if ch then
-        add(UI.vgap(gap))
-        add(challengeStrip(ch, cw))
-    end
-
-    add(UI.vgap(gap))
-    add(header(cw, "Последний год", string.format("%d %s с книгой · %s", s.heat.read_days,
-        UI.plural(s.heat.read_days, "день", "дня", "дней"), UI.duration(s.heat.secs, true))))
-    add(UI.vgap(sub))
-    add(heatmap(s, cw, fit.no_legend))
-
-    add(UI.vgap(math.min(gap, UI.px(18))))
-    -- The year's pages here; the totals of all time are in «Формуляр».
-    add(header(cw, "Рекорды за год", string.format("%s стр. за год", UI.number(s.heat.pages or 0))))
-    add(UI.vgap(sub))
-    local col_w = floor(cw / 3)
-    add(HorizontalGroup:new{
-        align = "top",
-        tile(s.best_day and UI.duration(s.best_day_secs) or "—", s.best_day and ("лучший день, " .. dayLabel(s.best_day)) or "лучший день", col_w),
-        tile(string.format("%d %s", s.best_streak, UI.plural(s.best_streak, "день", "дня", "дней")), "самая длинная серия", col_w),
-        tile(string.format("≈ %d стр./ч", floor(s.pages_per_hour + 0.5)), "скорость за месяц", cw - 2 * col_w),
-    })
-    return vg
-end
-
-local function overview(shell, s, model, cw, H)
-    if not s or (s.total_secs or 0) < 60 then return noStats(cw) end
-    local screen = string.format("%dx%d%s", cw, H, model and model.challenge and "+" or "")
-    for i = fits[screen] or 1, #FIT do
-        local vg = overviewAt(FIT[i], shell, s, model, cw)
-        if i == #FIT or vg:getSize().h + UI.px(6) <= H then
-            fits[screen] = i
-            return vg
-        end
-        vg:free()
-    end
+local function challengeSheet(ch)
+    require("polka_sheet"):new{ title = "Вызов недели", body = ch.title .. (ch.hint and "\n" .. ch.hint or ""),
+        rows = { { "Сейчас", challengeText(ch) } }, buttons = { { text = "Закрыть" } } }:show()
 end
 
 -- Формуляр -------------------------------------------------------------------------
@@ -685,8 +449,8 @@ local function badges(shell, model, cw, H)
         table.insert(vg, w)
         used = used + w:getSize().h
     end
-    add(UI.vgap(UI.px(14)))
-    add(header(cw, "Значки", string.format("получено %d из %d", model.earned, #model.badges)))
+    add(UI.vgap(UI.px(8)))
+    add(header(cw, string.format("Получено %d из %d", model.earned, #model.badges)))
     add(UI.vgap(UI.px(14)))
 
     -- New badges stay marked until the view is left.
@@ -722,143 +486,127 @@ local function badges(shell, model, cw, H)
     return vg
 end
 
--- A shared snapshot is its own view, never added to this Kindle's local stats.
-local function scopeSwitch(shell, cw)
-    local row = HorizontalGroup:new{ align = "center" }
-    for _, item in ipairs({ {"local", Dev.t("Этот Kindle")}, {"shared", "Вся Полка"} }) do
-        local id, label = item[1], item[2]
-        local active = (shell.stats_scope or "local") == id
-        table.insert(row, UI.tap(UI.center(floor(cw / 2), UI.px(36), UI.text{
-            text = label, size = 15, family = active and "sans_bold" or "sans",
-            color = active and UI.C.ink or UI.C.text3 }), function()
-                if (shell.stats_scope or "local") ~= id then
-                    StatsPage.leave(shell)
-                    shell.stats_scope = id
-                    shell._ach_model = nil
-                    shell:refresh("ui")
-                end
-            end))
-    end
-    return row
+-- The screen ------------------------------------------------------------------------------
+
+local function modelOf(s)
+    local ok, model = pcall(A.compute, s)
+    if ok then return model end
+    logger.warn("Polka: achievements failed:", model)
 end
 
-local function sharedOverview(shell, cw, H)
-    local snapshot = Shared.load()
-    local vg = VerticalGroup:new{ align = "left" }
-    local function add(w) table.insert(vg, w) end
-    add(UI.vgap(UI.px(12)))
-    if not snapshot then
-        add(UI.para{ text = "Чтение на всех устройствах", family = "serif_bold", size = 24, width = cw })
-        add(UI.vgap(UI.px(14)))
-        add(UI.para{ text = "Подключите читательский билет и обновите Полку. Статистика сохранится здесь и будет доступна без Wi‑Fi.",
-            size = 17, width = cw, color = UI.C.text2 })
-    else
-        local r = snapshot.reading
-        add(UI.text{ text = "По читательскому билету · все устройства", size = 14, color = UI.C.text2, max_width = cw })
-        add(UI.vgap(UI.px(18)))
-        local col = floor(cw / 3)
-        add(HorizontalGroup:new{ align = "top",
-            bigNumber(UI.duration(r.today_seconds or 0, false), "сегодня", col),
-            bigNumber(tostring(r.streak or 0), "дней подряд", col),
-            bigNumber(tostring(r.finished_year or 0), "книг за год", cw - 2 * col) })
-        add(UI.vgap(UI.px(24)))
-        add(header(cw, "Последний месяц", "31 день"))
-        add(UI.vgap(UI.px(14)))
-        local chart_h = math.min(UI.px(100), math.max(UI.px(40), floor(H * 0.14)))
-        local max_secs, days = 1800, snapshot.days
-        for _, d in ipairs(days) do max_secs = math.max(max_secs, tonumber(d.seconds) or 0) end
-        add(UI.canvas(cw, chart_h, function(bb, x, y)
-            for i, d in ipairs(days) do
-                local left = floor((i - 1) * cw / 31)
-                local width = math.max(1, floor(i * cw / 31) - left - UI.px(2))
-                local height = math.max(1, floor(chart_h * (tonumber(d.seconds) or 0) / max_secs))
-                bb:paintRect(x + left, y + chart_h - height, width, height, i == #days and UI.C.ink or UI.C.mid)
-            end
-        end))
-        add(UI.vgap(UI.px(8)))
-        add(UI.split(cw, UI.text{ text = days[1] and dayLabel(days[1].date) or "", size = 12, color = UI.C.text3 },
-            UI.text{ text = days[#days] and dayLabel(days[#days].date) or "", size = 12, color = UI.C.text3 }))
-        add(UI.vgap(UI.px(18)))
-        add(comparison(cw, "Неделя · всего", UI.duration(r.week_seconds or 0, false) .. " · " .. UI.duration(r.total_seconds or 0, false),
-            function(age) local d = days[#days - age]; return d and d.seconds or 0 end))
-        add(UI.vgap(UI.px(10)))
-        add(header(cw, "Дней с чтением · книг завершено", tostring(r.days_read or 0) .. " · " .. tostring(r.finished_books or 0)))
-        add(UI.vgap(UI.px(10)))
-        add(UI.tap(header(cw, "Цитаты", tostring(r.quotes or 0) .. "  ›"), function() shell:openTool("quotes") end))
-        add(UI.vgap(UI.px(18)))
-        add(UI.text{ text = "Обновлено " .. os.date("%d.%m %H:%M", snapshot.time or 0), size = 12, color = UI.C.text3, max_width = cw })
-        add(UI.vgap(UI.px(4)))
-        add(UI.para{ text = Dev.t("По последней синхронизации. День с чтением — от одной минуты. Формуляр и значки доступны во вкладке «Этот Kindle»."),
-            size = 13, width = cw, color = UI.C.text3, max_lines = 3 })
-    end
-    add(UI.vgap(UI.px(14)))
-    -- Without a card there is nothing to update from: connect one first.
+-- What the card has to say before its first numbers have come.
+local function waiting(shell, cw)
     local paired = require("polka_web").configured()
-    add(UI.tap(UI.pill(UI.text{ text = paired and "Обновить Полку" or "Подключить билет", size = 15 },
-        { hpad = UI.px(14), vpad = UI.px(8) }),
-        function()
+    return VerticalGroup:new{ align = "left", UI.vgap(UI.px(36)),
+        UI.para{ text = "Чтение на всех устройствах", family = "serif_bold", size = 24, width = cw }, UI.vgap(UI.px(10)),
+        UI.para{ text = "Числа придут при следующей синхронизации и останутся здесь без Wi‑Fi.", size = 17, width = cw, color = UI.C.text2 },
+        UI.vgap(UI.px(20)),
+        UI.primary(paired and "Синхронизировать" or "Подключить сайт", nil, function()
             if paired then require("polka_web").tap() else require("polka_site").open(shell) end
-        end))
-    return vg
+        end) }
 end
-
--- Build -----------------------------------------------------------------------------------
 
 function StatsPage.build(shell, W, H)
     local M = shell:margin()
     local cw = W - 2 * M
-    local view = shell.stats_view or "overview"
-    if shell.stats_scope == "shared" then
-        shell._ach_model = nil
-        local switch = scopeSwitch(shell, cw)
-        return UI.pad(VerticalGroup:new{ align = "left", switch,
-            sharedOverview(shell, cw, H - switch:getSize().h) }, { left = M, right = M })
-    end
-    local s = Stats.compute()
-    local ok, model = pcall(A.compute, s)
-    if not ok then
-        logger.warn("Polka: achievements failed:", model)
-        model = nil
-    end
-    shell._ach_model = model
-
-    local vg = VerticalGroup:new{ align = "left" }
-    local used = 0
+    local vg, used = VerticalGroup:new{ align = "left" }, 0
     local function add(w)
         table.insert(vg, w)
         used = used + w:getSize().h
     end
-    add(scopeSwitch(shell, cw))
-    add(UI.vgap(UI.px(4)))
-    add(segments(shell, cw, {
-        card = model and A.unseenStamps(model) > 0,
-        badges = model and A.unseenBadges(model) > 0,
-    }))
-    add(UI.vgap(UI.px(4)))
-    local rest = H - used
-    local content
-    if view == "card" and model then
-        content = card(shell, model, cw, rest)
-    elseif view == "badges" and model then
-        content = badges(shell, model, cw, rest)
-    else
-        content = overview(shell, s, model, cw, rest)
+    local done = function() return UI.pad(vg, { left = M, right = M }) end
+    add(UI.vgap(UI.px(8)))
+    local paired = require("polka_web").configured()
+    local whole = paired and shell.stats_scope ~= "reader"
+    if paired then
+        add(UI.segments(cw, { { id = "card", label = "Вся Полка" }, { id = "reader", label = Dev.t("Этот Kindle") } },
+            whole and "card" or "reader", function(id)
+                if (id == "card") ~= whole then
+                    shell.stats_scope = id
+                    shell:refresh("ui")
+                end
+            end))
+        add(UI.vgap(UI.px(12)))
     end
-    add(content)
-    return UI.pad(vg, { left = M, right = M })
+    local t
+    if whole then t = Totals.card() else t = Totals.ofReader() end
+    if not t then
+        add(waiting(shell, cw))
+        return done()
+    end
+    if not whole and (not t.stats or (t.stats.total_secs or 0) < 60) then
+        add(noStats(cw))
+        return done()
+    end
+    local p = Totals.periods(t.days)
+    add(require("polka_home").numbers(shell, cw, t))
+
+    local model = modelOf(t.stats or Stats.compute())
+    local ch = model and model.challenge
+    local facts = {
+        { "За 30 дней", UI.duration(p.month), function() monthSheet(t) end },
+        { "Лучший день", p.best >= 60 and UI.duration(p.best) .. " · " .. (A.formatDate(p.best_day) or p.best_day) or "ещё впереди" },
+    }
+    if ch then facts[#facts + 1] = { "Вызов недели", challengeText(ch), function() challengeSheet(ch) end } end
+    facts[#facts + 1] = { "Прочитано в " .. thisYear(), UI.books(t.finished), function() shell:openPage("card") end }
+    if model and not whole then
+        facts[#facts + 1] = { "Значки", string.format("%d из %d", model.earned, #model.badges), function() shell:openPage("badges") end }
+    end
+    local list = VerticalGroup:new{ align = "left", UI.hline(cw) }
+    for i, f in ipairs(facts) do table.insert(list, UI.factRow(cw, f[1], f[2], f[3], i == #facts)) end
+
+    -- The bars give way first where the screen is low, then the calendar goes.
+    local week = UI.h2(cw, "Последние 7 дней", UI.text{ text = UI.duration(p.week), size = 16, family = "sans_bold" })
+    local labels = 2 * UI.text{ text = "Ag", size = 13.5 }:getSize().h + UI.px(7)
+    local fixed = UI.px(12) + week:getSize().h + UI.px(8) + labels + UI.px(12) + list:getSize().h
+    local days_h = UI.px(12) + UI.h2(cw, "Ag"):getSize().h + UI.px(8)
+    local room = H - used - fixed
+    local bars = math.max(UI.px(36), math.min(UI.px(84), room - days_h - 7 * UI.px(13)))
+    add(UI.vgap(UI.px(12)))
+    add(week)
+    add(UI.vgap(UI.px(8)))
+    add(weekBars(t.days, cw, bars))
+    add(UI.vgap(UI.px(12)))
+    add(list)
+    local map, since = calendar(t.days, cw, H - used - days_h - UI.px(6))
+    if map then
+        add(UI.vgap(UI.px(12)))
+        add(UI.h2(cw, "По дням", UI.text{ text = since, size = 15, color = UI.C.text2 }))
+        add(UI.vgap(UI.px(8)))
+        add(map)
+    end
+    return done()
 end
 
--- Called by the shell when the user leaves a view: what was new is now seen.
-function StatsPage.leave(shell)
+-- Pages over it (polka_shell) ---------------------------------------------------------------
+
+function StatsPage.pageTitle(shell, id) return id == "badges" and "Значки" or "Формуляр" end
+
+function StatsPage.buildPage(shell, id, W, H)
+    local M = shell:margin()
+    local cw = W - 2 * M
+    local model = modelOf(Stats.compute())
+    shell._ach_model = model
+    if not model then return UI.pad(noStats(cw), { left = M, right = M }) end
+    return UI.pad((id == "badges" and badges or card)(shell, model, cw, H), { left = M, right = M })
+end
+
+function StatsPage.swipePage(shell, id, dir)
+    if id == "card" then StatsPage.turn(shell, dir == "west" and 1 or -1) end
+end
+
+-- What was new on a page is seen once it is left.
+function StatsPage.leavePage(shell, id)
     local model = shell._ach_model
     if not model then return end
-    local view = shell.stats_view or "overview"
-    if view == "badges" then
+    if id == "badges" then
         A.markBadgesSeen(model)
         shell._fresh_badges = nil
-    elseif view == "card" then
+    else
         A.markCardSeen(model)
     end
 end
+
+function StatsPage.leave() end
 
 return StatsPage

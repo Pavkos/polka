@@ -63,9 +63,10 @@ end
 function Shared.fetch(get, card, tz)
     local deadline = os.time() + 90
     for attempt = 1, 2 do
-        local summary, status = get("/api/device/reading?tz=" .. tostring(tz or 0), 16384)
+        -- (a site that does not know `days` yet answers with a month)
+        local summary, status = get("/api/device/reading?days=287&tz=" .. tostring(tz or 0), 32768)
         if status ~= 200 or not summary or summary.ok ~= true or summary.card ~= card
-                or type(summary.reading) ~= "table" or type(summary.days) ~= "table" or #summary.days ~= 31 then
+                or type(summary.reading) ~= "table" or type(summary.days) ~= "table" or #summary.days < 31 or #summary.days > 371 then
             return nil, "reading_unavailable"
         end
         local all, seen, after, revision, total, stale, bytes = {}, {}, "", nil, nil, false, 0
@@ -147,7 +148,13 @@ function Shared.appendQuotes(list, books, snapshot)
 end
 function Shared.sourceLabel(q)
     -- another KOReader reader of the card: a Kindle next to a Kindle, else it may be any brand
-    local labels = { xteink = "Xteink", kindle = require("polka_device").isKindle() and "другого Kindle" or "другой читалки", iphone = "iPhone" }
+    local labels = { xteink = "Xteink", kindle = require("polka_device").isKindle() and "другого Kindle" or "другой читалки", iphone = "iPhone", web = "сайта" }
     return "С " .. (labels[q.device_kind] or "другого устройства") .. " · сохранено в Полке"
+end
+
+--- «Xteink», «iPhone»: in a line with other facts about the quote.
+function Shared.deviceName(q)
+    local names = { xteink = "Xteink", iphone = "iPhone", web = "сайт", kindle = require("polka_device").isKindle() and "другой Kindle" or "другая читалка" }
+    return names[q.device_kind]
 end
 return Shared

@@ -1,13 +1,12 @@
 -- SPDX-License-Identifier: AGPL-3.0-or-later
 --[[--
-Polka: Цитаты — highlights and notes from every book.
+Polka: Цитаты — what was marked in every book: quotes, notes, bookmarks.
 
-The quotes come from the books' sidecars, read in the same pass as the
-finished books (Books:finishInfo), so opening this screen costs nothing
-extra. Newest first; filtered by one book, in the book's order. A tap shows
-one quote large, with "Открыть в книге", "Копировать", "QR-код", "Удалить";
-swipes flip through the list. Deleting edits the book's sidecar the way
-KOReader's own annotation tools do (and flags it for KOReader to re-sort).
+They come from the books' sidecars, read in the same pass as the finished books
+(Books:finishInfo), and from the card: the quotes of its other devices. Newest first; of one
+book, in the book's order. A tap shows one quote large, with «Открыть», «Копировать», «QR-код»,
+«Удалить»; swipes flip through the list. Deleting edits the book's sidecar the way KOReader's own
+annotation tools do (and flags it for KOReader to re-sort).
 ]]
 
 local Dev = require("polka_device")
@@ -43,9 +42,14 @@ end
 function Quotes.all()
     local shared = Shared.load()
     if cache and cache.gen == Books.generation and cache.shared == shared then return cache.list, cache.books end
-    local list, books = {}, {}
+    local list, books, marks = {}, {}, {}
     for _, path in ipairs(Books.hist or {}) do
         local f = Books:finishInfo(path)
+        if f.bookmarks and #f.bookmarks > 0 then
+            local rec = Books:brief(Books:record(path))
+            local book = { path = path, title = rec.title or rec.name, authors = rec.authors, count = #f.bookmarks }
+            for _, q in ipairs(f.bookmarks) do marks[#marks + 1] = { q = q, book = book } end
+        end
         if f.quotes and #f.quotes > 0 then
             local rec = Books:brief(Books:record(path))
             local book = { path = path, title = rec.title or rec.name, authors = rec.authors, count = #f.quotes }
@@ -56,42 +60,38 @@ function Quotes.all()
         end
     end
     Shared.appendQuotes(list, books, shared)
-    table.sort(list, function(a, b)
+    local function newest(a, b)
         if a.q.datetime ~= b.q.datetime then return a.q.datetime > b.q.datetime end
         if a.book.path ~= b.book.path then return a.book.path < b.book.path end
         return a.q.order < b.q.order
-    end)
+    end
+    table.sort(list, newest)
+    table.sort(marks, newest)
     table.sort(books, function(a, b) return Books.sortKey(a.title) < Books.sortKey(b.title) end)
-    cache = { gen = Books.generation, list = list, books = books, shared = shared }
+    cache = { gen = Books.generation, list = list, books = books, shared = shared, marks = marks }
     return list, books
 end
 
--- "12 цитат из 3 книг". Kept in the settings too, so that Инструменты can show
--- it at once after a restart (polka_tools), before the sidecars are read again.
-function Quotes.summary()
-    local list, books = Quotes.all()
-    local text
-    if #list > 0 then
-        local n = #books
-        local of_books = (n % 10 == 1 and n % 100 ~= 11) and "книги" or "книг" -- "из 1 книги", "из 5 книг"
-        text = string.format("%d %s из %d %s", #list, UI.plural(#list, "цитата", "цитаты", "цитат"), n, of_books)
-    end
-    if G_reader_settings:readSetting("polka_quotes_summary") ~= text then
-        G_reader_settings:saveSetting("polka_quotes_summary", text)
-    end
-    return text
+--- What one side of the switch shows: "quotes", the ones with a note ("notes"), or page bookmarks ("marks").
+function Quotes.of(kind)
+    local all = Quotes.all()
+    if kind == "marks" then return cache.marks end
+    if kind ~= "notes" then return all end
+    local out = {}
+    for _, it in ipairs(all) do if UI.plainNote(it.q.note) then out[#out + 1] = it end end
+    return out
 end
 
 -- The list as filtered now (by book, by words).
 local function filtered(st)
-    local all = Quotes.all()
+    local all = Quotes.of(st.kind)
     local out = {}
     local q = st.query and Books.sortKey(st.query) or nil
     for _, it in ipairs(all) do
         if not st.book or it.book.path == st.book then
             local ok = true
             if q then
-                it.key = it.key or Books.sortKey(it.q.text .. " " .. (it.q.note or "") .. " " .. (it.book.title or "") .. " " .. (it.book.authors or ""))
+                it.key = it.key or Books.sortKey((it.q.text or it.q.chapter or "") .. " " .. (it.q.note or "") .. " " .. (it.book.title or "") .. " " .. (it.book.authors or ""))
                 ok = it.key:find(q, 1, true) ~= nil
             end
             if ok then out[#out + 1] = it end
@@ -104,14 +104,14 @@ local function filtered(st)
 end
 
 local function state(shell)
-    shell.q = shell.q or { starts = { 1 }, page = 1, view = "list" }
+    shell.q = shell.q or { kind = "quotes", starts = { 1 }, page = 1 }
     return shell.q
 end
 
 local function reset(shell, changes)
     local st = state(shell)
     for k, v in pairs(changes) do st[k] = v end
-    st.starts, st.page, st.view = { 1 }, 1, "list"
+    st.starts, st.page = { 1 }, 1
     shell:refresh("ui")
 end
 
@@ -210,7 +210,6 @@ local function confirmDelete(shell, it)
                 UIManager:show(InfoMessage:new{ text = "Не получилось удалить цитату. Попробуйте удалить её в книге." })
             end
             local st = state(shell)
-            st.view = "list"
             st.starts, st.page = { 1 }, 1
             if st.book then
                 -- that book's last quote: back to all books
@@ -220,7 +219,7 @@ local function confirmDelete(shell, it)
                 end
                 if not still then st.book = false end
             end
-            shell:refresh("ui")
+            if shell.page and shell.page.id == "quote" then shell:closePage() else shell:refresh("ui") end
         end,
     })
 end
@@ -247,7 +246,8 @@ local function pickBook(shell)
     UIManager:show(dialog)
 end
 
-local function search(shell)
+--- The round search button on this section looks in the quotes.
+function Quotes.search(shell)
     local st = state(shell)
     local dialog
     dialog = InputDialog:new{
@@ -269,153 +269,154 @@ end
 
 -- Drawing -----------------------------------------------------------------------
 
-local function chip(text, active, cb)
-    return UI.tap(UI.pill(UI.text{ text = text, size = 15, family = active and "sans_bold" or "sans",
-                                   color = active and UI.C.paper or UI.C.ink, max_width = UI.px(260) },
-        { background = active and UI.C.ink or UI.C.paper, border_color = active and UI.C.ink or UI.C.mid,
-          hpad = UI.px(13), vpad = UI.px(5), radius = UI.px(16) }), cb)
+local KINDS = { { id = "quotes", label = "Цитаты" }, { id = "notes", label = "Заметки" }, { id = "marks", label = "Закладки" } }
+
+-- «Отцы и дети · 28 декабря · Xteink»: where it is from. Of one book: the chapter in place of its name.
+local function source(it, by_book)
+    local meta = {}
+    if by_book then meta[1] = it.q.chapter else meta[1] = it.book.title end
+    meta[#meta + 1] = formatDate(it.q.datetime)
+    if it.q.shared then meta[#meta + 1] = Shared.deviceName(it.q) end
+    return table.concat(meta, " · ")
 end
 
-local function card(shell, it, cw, index, by_book)
-    local text_w = cw
-    local quote = UI.para{ text = it.q.text, family = "serif", size = 16, width = text_w, max_lines = 7 }
-    local vg = VerticalGroup:new{ align = "left", UI.vgap(UI.px(14)), quote }
+local function actions(shell, it)
+    local dialog
+    local function item(text, fn)
+        return { text = text, callback = function()
+            UIManager:close(dialog)
+            fn(shell, it)
+        end }
+    end
+    dialog = ButtonDialog:new{
+        buttons = {
+            { item(it.q.shared and "Об этой цитате" or "Открыть в книге", openInBook) },
+            { item("Копировать", function() copy(it) end), item("QR-код", function() showQR(it) end) },
+            not it.q.shared and { item("Удалить", confirmDelete) } or nil,
+        },
+    }
+    UIManager:show(dialog)
+end
+
+local function card(shell, it, cw, index, st)
+    local vg = VerticalGroup:new{ align = "left", UI.vgap(UI.px(15)) }
     local note = UI.plainNote(it.q.note)
-    if note then
-        table.insert(vg, UI.vgap(UI.px(6)))
-        table.insert(vg, UI.para{ text = "✎ " .. note, size = 14, color = UI.C.text2, width = text_w, max_lines = 3 })
-    end
-    local meta = {}
-    if by_book then
-        if it.q.chapter then meta[#meta + 1] = it.q.chapter end
+    local open
+    if it.q.bookmark then
+        table.insert(vg, UI.para{ text = it.q.chapter or it.book.title, family = "serif", size = 20, width = cw, max_lines = 2, line_height = 0.2 })
+        local about = { it.q.chapter and not st.book and it.book.title or nil }
+        if it.q.pageno then about[#about + 1] = "стр. " .. it.q.pageno end
+        about[#about + 1] = formatDate(it.q.datetime)
+        if note then
+            table.insert(vg, UI.vgap(UI.px(4)))
+            table.insert(vg, UI.para{ text = note, size = 16, width = cw, max_lines = 2 })
+        end
+        table.insert(vg, UI.vgap(UI.px(7)))
+        table.insert(vg, UI.text{ text = table.concat(about, " · "), size = 15, color = UI.C.text2, max_width = cw })
+        open = function() openInBook(shell, it) end
     else
-        meta[#meta + 1] = it.book.title
-        if it.book.authors and it.book.authors ~= "" then meta[#meta + 1] = it.book.authors end
+        if st.kind == "notes" then
+            table.insert(vg, UI.para{ text = note, size = 18, width = cw, max_lines = 4, line_height = 0.25 })
+            table.insert(vg, UI.vgap(UI.px(6)))
+            table.insert(vg, UI.para{ text = it.q.text, family = "serif", size = 16, color = UI.C.text2, width = cw, max_lines = 2, line_height = 0.2 })
+        else
+            table.insert(vg, UI.para{ text = it.q.text, family = "serif", size = 20, width = cw, max_lines = 6, line_height = 0.25 })
+            if note then
+                table.insert(vg, UI.vgap(UI.px(6)))
+                table.insert(vg, UI.para{ text = note, size = 16, width = cw, max_lines = 2 })
+            end
+        end
+        table.insert(vg, UI.vgap(UI.px(7)))
+        table.insert(vg, UI.text{ text = source(it, st.book), size = 15, color = UI.C.text2, max_width = cw })
+        open = function()
+            st.index = index
+            shell:openPage("quote")
+        end
     end
-    if it.q.shared then meta[#meta + 1] = Shared.sourceLabel(it.q) end
-    local date = formatDate(it.q.datetime)
-    if date then meta[#meta + 1] = date end
-    table.insert(vg, UI.vgap(UI.px(6)))
-    table.insert(vg, UI.text{ text = table.concat(meta, " · "), size = 12, color = UI.C.text3, max_width = text_w })
-    table.insert(vg, UI.vgap(UI.px(14)))
+    table.insert(vg, UI.vgap(UI.px(15)))
     table.insert(vg, UI.hline(cw))
-    return UI.tap(vg, function()
-        local st = state(shell)
-        st.view, st.index = "one", index
-        shell:refresh("ui")
-    end, function()
-        local dialog
-        dialog = ButtonDialog:new{
-            buttons = {
-                {{ text = it.q.shared and "Об этой цитате" or "Открыть в книге", callback = function() UIManager:close(dialog); openInBook(shell, it) end }},
-                {{ text = "Копировать", callback = function() UIManager:close(dialog); copy(it) end },
-                 { text = "QR-код", callback = function() UIManager:close(dialog); showQR(it) end }},
-                not it.q.shared and {{ text = "Удалить", callback = function() UIManager:close(dialog); confirmDelete(shell, it) end }} or nil,
-            },
-        }
-        UIManager:show(dialog)
-    end)
+    return UI.tap(vg, open, not it.q.bookmark and function() actions(shell, it) end or nil)
+end
+
+-- Nothing here yet: what it is for and how it is made.
+local EMPTY = {
+    quotes = { "Здесь будут ваши выделения из всех книг.", "В книге задержите палец на слове и протяните до конца фразы, потом нажмите «Выделить»." },
+    notes = { "Здесь будут ваши заметки.", "Выделите фразу в книге и нажмите «Заметка»." },
+    marks = { "Здесь будут ваши закладки.", "В книге нажмите вверху страницы и выберите «Закладка»." },
+}
+
+local function bookLabel(st)
+    for _, b in ipairs(st.book and select(2, Quotes.all()) or {}) do
+        if b.path == st.book then return b.title end
+    end
+    return "Все книги"
 end
 
 local function listView(shell, W, H)
     local M = shell:margin()
     local cw = W - 2 * M
     local st = state(shell)
-    local list = filtered(st)
-    local all = Quotes.all()
-    local vg = VerticalGroup:new{ align = "left" }
-    local used = 0
+    local all, list = Quotes.of(st.kind), filtered(st)
+    local vg, used = VerticalGroup:new{ align = "left" }, 0
     local function add(w)
         table.insert(vg, w)
         used = used + w:getSize().h
     end
-    local count = (#list ~= #all) and string.format("%d из %d", #list, #all) or tostring(#all)
-    add(Tools.header(shell, cw, "Цитаты", #all > 0 and UI.text{ text = count, size = 15, color = UI.C.text2 } or nil))
-    add(UI.vgap(UI.px(6)))
-    local snapshot = Shared.load()
-    add(UI.text{ text = snapshot and (Dev.t("Kindle и Полка · обновлено ") .. os.date("%d.%m %H:%M", snapshot.time or 0))
-        or Dev.t("На этом Kindle · общие цитаты появятся после синхронизации"), size = 12, color = UI.C.text3, max_width = cw })
-    add(UI.vgap(UI.px(6)))
-
+    add(UI.vgap(UI.px(8)))
+    add(UI.segments(cw, KINDS, st.kind, function(id) reset(shell, { kind = id }) end))
     if #all == 0 then
-        add(UI.vgap(UI.px(30)))
-        add(UI.para{ text = "Здесь будут ваши выделения из всех книг.", family = "serif_bold", size = 20,
-                     width = cw, align = "center" })
+        add(UI.vgap(UI.px(44)))
+        add(UI.para{ text = EMPTY[st.kind][1], family = "serif_bold", size = 22, width = cw, align = "center" })
         add(UI.vgap(UI.px(10)))
-        add(UI.para{ text = "В книге задержите палец на слове и протяните до конца фразы, потом нажмите «Выделить».",
-                     size = 16, color = UI.C.text2, width = cw, align = "center" })
+        add(UI.para{ text = EMPTY[st.kind][2], size = 17, color = UI.C.text2, width = cw, align = "center" })
         return UI.pad(vg, { left = M, right = M })
     end
-
-    local book_label = "Все книги"
-    if st.book then
-        for _, b in ipairs(select(2, Quotes.all())) do
-            if b.path == st.book then book_label = b.title end
-        end
-    end
-    local controls = HorizontalGroup:new{
-        align = "center",
-        chip(book_label .. "  ▾", st.book and true or false, function() pickBook(shell) end),
-        UI.hgap(UI.px(8)),
-        st.query and chip("«" .. st.query .. "»  ✕", true, function() reset(shell, { query = false }) end)
-            or chip("Поиск", false, function() search(shell) end),
-    }
-    add(controls)
-    add(UI.vgap(UI.px(6)))
-    add(UI.hline(cw))
-
-    local footer_h = UI.px(52)
-    local room = H - used - footer_h
+    local row_h = UI.px(44)
+    local room = H - used - row_h - UI.px(6)
     local first = st.starts[st.page] or 1
+    local rows, next_i = Tools.fillPage(list, first, room, function(it, i) return card(shell, it, cw, i, st) end)
+    st.starts[st.page + 1] = list[next_i] and next_i or nil
+
+    -- which book and what words; the pages on the right
+    local right
+    if st.page > 1 or list[next_i] then
+        local function arrow(name, enabled, delta)
+            return UI.tap(UI.center(UI.px(56), row_h, UI.glyph(name, 24, enabled and UI.C.ink or UI.C.line)),
+                enabled and function() Quotes.turn(shell, delta) end or function() end)
+        end
+        right = HorizontalGroup:new{ align = "center", arrow("left", st.page > 1, -1),
+            UI.text{ text = string.format("%d–%d из %d", first, next_i - 1, #list), size = 16, family = "sans_bold" }, arrow("right", list[next_i] ~= nil, 1) }
+    else
+        right = UI.text{ text = tostring(#list), size = 15, color = UI.C.text2 }
+    end
+    local room_left = cw - right:getSize().w - UI.px(20)
+    local left = HorizontalGroup:new{ align = "center" }
+    if st.query then
+        table.insert(left, UI.tap(UI.pill(HorizontalGroup:new{ align = "center",
+            UI.text{ text = "«" .. st.query .. "»", size = 15, max_width = math.max(UI.px(40), room_left - UI.px(60)) }, UI.hgap(UI.px(6)), UI.glyph("close", 16) },
+            { hpad = UI.px(12), vpad = UI.px(4), radius = UI.px(16) }), function() reset(shell, { query = false }) end))
+    elseif st.kind == "quotes" then
+        table.insert(left, UI.tap(UI.pad(HorizontalGroup:new{ align = "center",
+            UI.text{ text = bookLabel(st), size = 16, family = "sans_bold", max_width = room_left - UI.px(24) }, UI.hgap(UI.px(3)), UI.glyph("down", 18) },
+            { top = UI.px(9), bottom = UI.px(9), right = UI.px(20) }), function() pickBook(shell) end))
+    end
+    add(UI.vgap(UI.px(4)))
+    add(UI.split(cw, left, right, row_h))
     if #list == 0 then
         add(UI.vgap(UI.px(30)))
         add(UI.para{ text = "Ничего не нашлось.", size = 17, color = UI.C.text2, width = cw, align = "center" })
-        return UI.pad(vg, { left = M, right = M })
-    end
-    -- Exact paging: fill this page with real cards; the next page starts
-    -- where this one stopped.
-    local i = first
-    local height = 0
-    while list[i] do
-        local c = card(shell, list[i], cw, i, st.book ~= nil and st.book ~= false)
-        local h = c:getSize().h
-        if height + h > room and i > first then
-            c:free()
-            break
-        end
-        add(c)
-        height = height + h
-        i = i + 1
-    end
-    st.starts[st.page + 1] = list[i] and i or nil
-    local spare = H - used - footer_h
-    if spare > 0 then add(UI.vgap(spare)) end
-    local has_next = list[i] ~= nil
-    if st.page > 1 or has_next then
-        local arrow = function(text, enabled, delta)
-            return UI.tap(UI.center(UI.px(90), footer_h, UI.text{ text = text, size = 22, color = enabled and UI.C.ink or UI.C.line }),
-                enabled and function() Quotes.turn(shell, delta) end or function() end)
-        end
-        add(UI.center(cw, footer_h, HorizontalGroup:new{
-            align = "center",
-            arrow("‹", st.page > 1, -1),
-            UI.center(UI.px(140), footer_h, UI.text{ text = "стр. " .. st.page, size = 15, color = UI.C.text2 }),
-            arrow("›", has_next, 1),
-        }))
+    else
+        add(rows)
     end
     return UI.pad(vg, { left = M, right = M })
 end
 
 local function actionButton(icon, label, cb, w)
-    local col = VerticalGroup:new{
-        align = "center",
-        UI.icon(icon, 20, UI.C.ink),
-        UI.vgap(UI.px(6)),
-        UI.text{ text = label, size = 13, color = UI.C.text2, max_width = w - UI.px(4) },
-    }
-    return UI.tap(UI.center(w, UI.px(70), col), cb)
+    return UI.tap(UI.center(w, UI.px(70), VerticalGroup:new{ align = "center", UI.glyph(icon, 27), UI.vgap(UI.px(5)),
+        UI.text{ text = label, size = 13.5, max_width = w - UI.px(4) } }), cb)
 end
 
+-- One quote on a page of its own.
 local function oneView(shell, W, H)
     local M = shell:margin()
     local cw = W - 2 * M
@@ -423,57 +424,44 @@ local function oneView(shell, W, H)
     local list = filtered(st)
     local it = list[st.index or 1]
     if not it then
-        st.view = "list"
-        return listView(shell, W, H)
+        UIManager:nextTick(function() if shell.shown and shell.page and shell.page.id == "quote" then shell:closePage() end end)
+        return UI.vgap(UI.px(10))
     end
-    local vg = VerticalGroup:new{ align = "left" }
-    local used = 0
+    local vg, used = VerticalGroup:new{ align = "left" }, 0
     local function add(w)
         table.insert(vg, w)
         used = used + w:getSize().h
     end
-    add(UI.tap(UI.pad(UI.text{ text = "‹  Цитаты", size = 15, color = UI.C.text2 },
-        { top = UI.px(10), bottom = UI.px(6), right = UI.px(30) }), function()
-        st.view = "list"
-        shell:refresh("ui")
-    end))
-    add(UI.vgap(UI.px(16)))
-
     -- Bottom first: actions and the position, so the quote gets the rest.
     local col_w = math.floor(cw / (it.q.shared and 3 or 4))
-    local actions = HorizontalGroup:new{
+    local buttons = HorizontalGroup:new{
         align = "center",
-        actionButton(0xF02D, it.q.shared and "Источник" or "Открыть", function() openInBook(shell, it) end, col_w),
-        actionButton(0xF0C5, "Копировать", function() copy(it) end, col_w),
-        actionButton(0xF029, "QR-код", function() showQR(it) end, col_w),
-        not it.q.shared and actionButton(0xF014, "Удалить", function() confirmDelete(shell, it) end, cw - 3 * col_w) or nil,
+        actionButton("open", it.q.shared and "Источник" or "Открыть", function() openInBook(shell, it) end, col_w),
+        actionButton("copy", "Копировать", function() copy(it) end, col_w),
+        actionButton("qr", "QR-код", function() showQR(it) end, col_w),
+        not it.q.shared and actionButton("trash", "Удалить", function() confirmDelete(shell, it) end, cw - 3 * col_w) or nil,
     }
     local footer_h = UI.px(52)
-    local source = VerticalGroup:new{
+    local lines = { it.q.chapter, formatDate(it.q.datetime) }
+    if not it.q.chapter then lines = { formatDate(it.q.datetime) } end
+    if it.q.shared then lines[#lines + 1] = Shared.deviceName(it.q) end
+    local from = VerticalGroup:new{
         align = "left",
-        UI.text{ text = (it.book.title or "") .. ((it.book.authors and it.book.authors ~= "") and (" — " .. it.book.authors) or ""),
-                 size = 15, color = UI.C.text2, max_width = cw },
-        UI.text{ text = table.concat((function()
-            local parts = {}
-            if it.q.shared then parts[#parts + 1] = Shared.sourceLabel(it.q) end
-            if it.q.chapter then parts[#parts + 1] = it.q.chapter end
-            local d = formatDate(it.q.datetime)
-            if d then parts[#parts + 1] = d end
-            return parts
-        end)(), " · "), size = 13, color = UI.C.text3, max_width = cw },
+        UI.text{ text = (it.book.title or "") .. ((it.book.authors and it.book.authors ~= "") and (", " .. it.book.authors) or ""), size = 16, max_width = cw },
+        UI.text{ text = table.concat(lines, " · "), size = 15, color = UI.C.text2, max_width = cw },
     }
     local note
     local note_text = UI.plainNote(it.q.note)
     if note_text then
         note = UI.FrameContainer:new{
-            bordersize = 0, padding = UI.px(12), margin = 0, background = UI.C.tint, radius = UI.px(8),
-            UI.para{ text = note_text, size = 15, width = cw - 2 * UI.px(12), bgcolor = UI.C.tint, max_lines = 6 },
+            bordersize = 0, padding = UI.px(14), margin = 0, background = UI.C.tint, radius = UI.px(10),
+            UI.para{ text = note_text, size = 17, width = cw - 2 * UI.px(14), bgcolor = UI.C.tint, max_lines = 6 },
         }
     end
-    local below = source:getSize().h + UI.px(18) + actions:getSize().h + footer_h + (note and note:getSize().h + UI.px(16) or 0)
+    local below = from:getSize().h + UI.px(18) + buttons:getSize().h + footer_h + (note and note:getSize().h + UI.px(16) or 0)
     local room = H - used - below - UI.px(16)
-    local line_h = math.floor(1.18 * UI.face("serif", 21).size + 0.5)
-    local quote = UI.para{ text = it.q.text, family = "serif", size = 21, width = cw,
+    local line_h = math.floor(1.25 * UI.face("serif", 23).size + 0.5)
+    local quote = UI.para{ text = it.q.text, family = "serif", size = 23, width = cw, line_height = 0.25,
                            max_lines = math.max(1, math.floor(room / line_h)) } -- shrinks to a short quote
     -- A short quote sits in the middle of the page, like a card.
     local block = VerticalGroup:new{ align = "left", quote }
@@ -482,53 +470,57 @@ local function oneView(shell, W, H)
         table.insert(block, note)
     end
     table.insert(block, UI.vgap(UI.px(16)))
-    table.insert(block, source)
-    local spare = H - used - block:getSize().h - actions:getSize().h - footer_h - UI.px(2)
+    table.insert(block, from)
+    local spare = H - used - block:getSize().h - buttons:getSize().h - footer_h - UI.px(2)
     local above = math.max(0, math.floor(spare * 0.4))
     if above > 0 then add(UI.vgap(above)) end
     add(block)
     if spare - above > 0 then add(UI.vgap(spare - above)) end
     add(UI.hline(cw))
-    add(actions)
-    add(Tools.pager(cw, footer_h, st.index, #list, function(delta) Quotes.flip(shell, delta) end))
+    add(buttons)
+    add(UI.center(cw, footer_h, UI.pager(st.index or 1, #list, function(delta) Quotes.flip(shell, delta) end) or UI.vgap(1)))
     return UI.pad(vg, { left = M, right = M })
 end
 
 function Quotes.build(shell, W, H)
-    local st = state(shell)
-    if st.view == "one" then return oneView(shell, W, H) end
     return listView(shell, W, H)
 end
 
 function Quotes.turn(shell, delta)
     local st = state(shell)
     local p = st.page + delta
-    if p < 1 or not st.starts[p] then return end
+    if p < 1 or not st.starts[p] then return true end
     st.page = p
     shell:refresh("ui")
+    return true
 end
 
 function Quotes.flip(shell, delta)
     local st = state(shell)
-    local n = #filtered(st)
     local i = (st.index or 1) + delta
-    if i < 1 or i > n then return end
+    if i < 1 or i > #filtered(st) then return end
     st.index = i
     shell:refresh("ui")
 end
 
 function Quotes.swipe(shell, dir)
-    local st = state(shell)
-    local delta = dir == "west" and 1 or -1
-    if st.view == "one" then
-        Quotes.flip(shell, delta)
-    else
-        Quotes.turn(shell, delta)
-    end
+    return Quotes.turn(shell, dir == "west" and 1 or -1)
 end
 
 function Quotes.leave(shell)
     shell.q = nil
 end
+
+--- The section opened at the quotes of one book.
+function Quotes.ofBook(shell, path)
+    shell:switchTab("quotes")
+    reset(shell, { kind = "quotes", book = path, query = false })
+end
+
+-- The page of one quote (polka_shell) ---------------------------------------------
+
+function Quotes.pageTitle() return "Цитата" end
+function Quotes.buildPage(shell, id, W, H) return oneView(shell, W, H) end
+function Quotes.swipePage(shell, id, dir) Quotes.flip(shell, dir == "west" and 1 or -1) end
 
 return Quotes

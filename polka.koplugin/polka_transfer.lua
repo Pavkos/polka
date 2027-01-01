@@ -450,7 +450,7 @@ local function serve(c, now)
 end
 
 local function onScreen(shell)
-    return shell and shell.shown and shell.tab == "tools" and server and shell.tools_view == server.view
+    return shell and shell.shown and server and shell.page and shell.page.id == server.view
 end
 
 local function poll()

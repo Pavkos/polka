@@ -157,6 +157,25 @@ function Stats.compute()
     return res
 end
 
+--- Seconds read on this reader after `t`, by the day they were read on ("YYYY-MM-DD").
+function Stats.since(t)
+    local out = {}
+    if not Stats.available() then return out end
+    local ok, err = pcall(function()
+        local conn = require("lua-ljsqlite3/init").open(dbPath(), "ro")
+        local ok_q, res, n = pcall(conn.exec, conn, string.format(
+            "SELECT start_time, duration FROM page_stat_data WHERE start_time > %d", math.floor(tonumber(t) or 0)))
+        conn:close()
+        if not ok_q then error(res) end
+        for i = 1, tonumber(n) or 0 do
+            local day = os.date("%Y-%m-%d", tonumber(res[1][i]))
+            out[day] = (out[day] or 0) + (tonumber(res[2][i]) or 0)
+        end
+    end)
+    if not ok then logger.warn("Polka: statistics since the sync:", err) end
+    return out
+end
+
 -- Day zero is the last day of the selected snapshot, including offline snapshots.
 function Stats.periods(seconds)
     local r = { week = 0, previous = 0, total = 0, active = 0, best = 0 }

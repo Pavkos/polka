@@ -209,7 +209,7 @@ function UI.right(w, widget)
 end
 
 function UI.center(w, h, widget)
-    return CenterContainer:new{ dimen = Geom:new{ w = w, h = h or widget:getSize().h }, widget }
+    return CenterContainer:new{ dimen = Geom:new{ w = w or widget:getSize().w, h = h or widget:getSize().h }, widget }
 end
 
 -- Two widgets on one line: one hugging the left edge, one the right edge.
@@ -367,12 +367,15 @@ end
 
 function Bar:paintTo(bb, x, y)
     self.dimen = Geom:new{ x = x, y = y, w = self.width, h = self.height }
-    bb:paintRect(x, y, self.width, self.height, self.track or UI.C.track)
+    local h = self.height
+    local r = h >= 6 and math.floor(h / 2) or 0 -- a thinner line has no ends to round
+    local function strip(w, color)
+        if r > 0 and w > 2 * r then bb:paintRoundedRect(x, y, w, h, color, r) else bb:paintRect(x, y, w, h, color) end
+    end
+    strip(self.width, self.track or UI.C.track)
     local p = math.max(0, math.min(1, self.percent or 0))
     local fw = math.floor(self.width * p + 0.5)
-    if fw > 0 then
-        bb:paintRect(x, y, fw, self.height, self.fill or UI.C.ink)
-    end
+    if fw > 0 then strip(fw, self.fill or UI.C.ink) end
 end
 
 function UI.bar(w, h, percent, fill)
@@ -463,9 +466,9 @@ function UI.segments(w, views, active, pick, dots)
     local n = #views
     local seg_w = math.floor(w / n)
     w = seg_w * n
-    local h = UI.px(34)
-    local r = UI.px(8)
-    local bw = math.max(1, UI.px(1))
+    local h = UI.px(42)
+    local r = UI.px(10)
+    local bw = math.max(1, UI.px(1.5))
     local active_i = 1
     for i, v in ipairs(views) do
         if v.id == active then active_i = i end
@@ -485,7 +488,7 @@ function UI.segments(w, views, active, pick, dots)
         end
         for i = 2, n do
             if i ~= active_i and i - 1 ~= active_i then
-                bb:paintRect(x + (i - 1) * seg_w, y + UI.px(8), bw, h - 2 * UI.px(8), UI.C.line)
+                bb:paintRect(x + (i - 1) * seg_w, y + UI.px(10), math.max(1, UI.px(1)), h - 2 * UI.px(10), UI.C.line)
             end
         end
     end)
@@ -494,7 +497,8 @@ function UI.segments(w, views, active, pick, dots)
         local on = i == active_i
         local label = HorizontalGroup:new{
             align = "center",
-            UI.text{ text = v.label, size = 15, family = on and "sans_bold" or "sans", color = on and UI.C.paper or UI.C.ink },
+            UI.text{ text = v.label, size = 16.5, family = on and "sans_bold" or "sans", color = on and UI.C.paper or UI.C.ink,
+                     max_width = seg_w - UI.px(10) },
         }
         if dots and dots[v.id] and not on then
             local d = UI.px(7)
@@ -506,6 +510,153 @@ function UI.segments(w, views, active, pick, dots)
         table.insert(labels, UI.tap(UI.center(seg_w, h, label), function() pick(v.id) end))
     end
     return OverlapGroup:new{ dimen = Geom:new{ w = w, h = h }, frame, labels }
+end
+
+-- The parts of the common screens ------------------------------------------
+-- The sections of Polka look the same on the iPhone, a KOReader reader and an Xteink; the sizes
+-- are those of the accepted drawings (600 x 800 of them is this screen).
+
+local function glyph(name, size, color) return require("polka_glyphs").widget(name, UI.px(size), color) end
+UI.glyph = glyph
+
+--- A black button, as wide as the line or as its words.
+function UI.primary(text, w, cb, o)
+    o = o or {}
+    local h = UI.px(o.height or 50)
+    local label = UI.text{ text = text, family = "sans_bold", size = o.size or 18, color = UI.C.paper, max_width = w and w - UI.px(20) }
+    w = w or label:getSize().w + 2 * UI.px(o.hpad or 24)
+    return UI.tap(FrameContainer:new{
+        bordersize = 0, background = UI.C.ink, radius = UI.px(10), padding = 0, margin = 0, width = w, height = h,
+        CenterContainer:new{ dimen = Geom:new{ w = w, h = h }, label },
+    }, cb)
+end
+
+--- An outlined one, for what is not the main thing here.
+function UI.secondary(text, w, cb, o)
+    o = o or {}
+    local h, border = UI.px(o.height or 48), math.max(1, UI.px(1.5))
+    local label = UI.text{ text = text, size = o.size or 18, max_width = w and w - UI.px(20) }
+    w = w or label:getSize().w + 2 * UI.px(o.hpad or 20)
+    return UI.tap(FrameContainer:new{
+        bordersize = border, color = UI.C.ink, background = UI.C.paper, radius = UI.px(10), padding = 0, margin = 0, width = w, height = h,
+        CenterContainer:new{ dimen = Geom:new{ w = w - 2 * border, h = h - 2 * border }, label },
+    }, cb)
+end
+
+--- Chips in lines: { { text, on = bool, callback }, … }, no wider than cw.
+function UI.chips(items, cw, o)
+    o = o or {}
+    local gap, hpad, h = UI.px(8), UI.px(o.hpad or 17), UI.px(38)
+    local border = math.max(1, UI.px(1.5))
+    local lines, line, used = VerticalGroup:new{ align = "left" }, nil, 0
+    for _, it in ipairs(items) do
+        local label = UI.text{ text = it.text, size = 16, family = it.on and "sans_bold" or "sans",
+                               color = it.on and UI.C.paper or UI.C.ink, max_width = cw - 2 * hpad }
+        local w = label:getSize().w + 2 * hpad
+        local chip = UI.tap(FrameContainer:new{
+            bordersize = border, color = UI.C.ink, background = it.on and UI.C.ink or UI.C.paper,
+            radius = math.floor(h / 2), padding = 0, margin = 0, width = w, height = h,
+            CenterContainer:new{ dimen = Geom:new{ w = w - 2 * border, h = h - 2 * border }, label },
+        }, it.callback or function() end)
+        if line and used + gap + w <= cw then
+            table.insert(line, UI.hgap(gap))
+            used = used + gap
+        else
+            if line then table.insert(lines, UI.vgap(gap)) end
+            line, used = HorizontalGroup:new{ align = "center" }, 0
+            table.insert(lines, line)
+        end
+        table.insert(line, chip)
+        used = used + w
+    end
+    return lines
+end
+
+--- Three numbers under a rule: { { "8 мин", "сегодня", callback }, … }. `first`: how much wider the first is.
+function UI.numbers(cw, items, first, size)
+    local n, unit = #items, cw / (#items - 1 + (first or 1))
+    local line = math.max(1, UI.px(1))
+    local cells, x, high = {}, 0, 0
+    for i, it in ipairs(items) do
+        local w = math.floor(i == 1 and unit * (first or 1) or i == n and cw - x or unit)
+        local left = i > 1 and UI.px(14) or 0
+        local room = w - left - UI.px(6)
+        local value = UI.text{ text = it[1], family = "serif_bold", size = size or 27 }
+        -- a long time is set smaller rather than cut
+        local s = size or 27
+        while value:getSize().w > room and s > 15 do
+            value:free()
+            s = s - 1
+            value = UI.text{ text = it[1], family = "serif_bold", size = s }
+        end
+        local group = VerticalGroup:new{ align = "left", value, UI.vgap(UI.px(1)), UI.text{ text = it[2], size = 15, color = UI.C.text2, max_width = room } }
+        cells[i] = { w = w, left = left, group = group, cb = it[3] }
+        high = math.max(high, group:getSize().h)
+        x = x + w
+    end
+    local h = high + 2 * UI.px(10)
+    local row = HorizontalGroup:new{ align = "top" }
+    for i, c in ipairs(cells) do
+        local cell = OverlapGroup:new{ dimen = Geom:new{ w = c.w, h = h },
+            UI.pad(c.group, { left = c.left, top = h - UI.px(10) - c.group:getSize().h }) }
+        if i > 1 then table.insert(cell, 1, LineWidget:new{ dimen = Geom:new{ w = line, h = h }, background = UI.C.line }) end
+        table.insert(row, c.cb and UI.tap(cell, c.cb) or cell)
+    end
+    return VerticalGroup:new{ align = "left", UI.hline(cw), row, UI.hline(cw) }
+end
+
+--- The name of a part of the screen, with something quiet on its right.
+function UI.h2(cw, title, right)
+    return UI.split(cw, UI.text{ text = title, family = "sans_bold", size = 18, max_width = cw - (right and right:getSize().w + UI.px(12) or 0) }, right)
+end
+
+--- «Все ›»
+function UI.link(text, cb)
+    return UI.tap(UI.pad(HorizontalGroup:new{ align = "center", UI.text{ text = text, size = 16, color = UI.C.text2 }, UI.hgap(UI.px(2)), glyph("right", 17, UI.C.text2) },
+        { left = UI.px(20), top = UI.px(4), bottom = UI.px(4) }), cb)
+end
+
+--- A line of a list: { icon, title, note, right = widget or false (no arrow), cb, hold, last, pad }.
+function UI.listRow(cw, o)
+    local right = o.right
+    if right == nil then right = glyph("right", 20, UI.C.text2) end
+    local icon = o.icon and glyph(o.icon, 30)
+    local left = icon and UI.px(30 + 18) or 0
+    local room = cw - left - (right and right:getSize().w + UI.px(14) or 0)
+    local texts = VerticalGroup:new{ align = "left", UI.text{ text = o.title, size = 19, max_width = room } }
+    if o.note and o.note ~= "" then
+        table.insert(texts, UI.vgap(UI.px(2)))
+        table.insert(texts, UI.text{ text = o.note, size = 15, color = UI.C.text2, max_width = room })
+    end
+    local h = math.max(texts:getSize().h, icon and UI.px(30) or 0, right and right:getSize().h or 0) + 2 * UI.px(o.pad or 12)
+    local body = icon and HorizontalGroup:new{ align = "center", icon, UI.hgap(UI.px(18)), texts } or texts
+    local row = VerticalGroup:new{ align = "left", UI.split(cw, body, right or nil, h) }
+    if not o.last then table.insert(row, UI.hline(cw)) end
+    if not o.cb then return row end
+    return UI.tap(row, o.cb, o.hold)
+end
+
+--- A fact: its name on the left, its value on the right, an arrow when it opens something.
+function UI.factRow(cw, name, value, cb, last)
+    local right = HorizontalGroup:new{ align = "center", UI.text{ text = value, size = 17, family = "sans_bold", max_width = math.floor(cw * 0.66) } }
+    if cb then
+        table.insert(right, UI.hgap(UI.px(4)))
+        table.insert(right, glyph("right", 18))
+    end
+    local left = UI.text{ text = name, size = 17, max_width = cw - right:getSize().w - UI.px(12) }
+    local row = VerticalGroup:new{ align = "left", UI.split(cw, left, right, math.max(left:getSize().h, right:getSize().h) + 2 * UI.px(7)) }
+    if not last then table.insert(row, UI.hline(cw)) end
+    return cb and UI.tap(row, cb) or row
+end
+
+--- «‹ 1 из 3 ›»: pages of a list. Nothing when there is one.
+function UI.pager(page, pages, on_turn, on_jump)
+    if pages < 2 then return nil end
+    local function arrow(name, enabled, delta)
+        return UI.tap(UI.center(UI.px(56), UI.px(44), glyph(name, 24, enabled and UI.C.ink or UI.C.line)), enabled and function() on_turn(delta) end or function() end)
+    end
+    local label = UI.center(nil, UI.px(44), UI.text{ text = string.format("%d из %d", page, pages), size = 16, family = "sans_bold" })
+    return HorizontalGroup:new{ align = "center", arrow("left", page > 1, -1), on_jump and UI.tap(label, on_jump) or label, arrow("right", page < pages, 1) }
 end
 
 -- Kindle's status line: Wi‑Fi on the left, the clock in the middle,
@@ -620,14 +771,17 @@ function UI.number(n)
     return (out:gsub("^ ", ""))
 end
 
---- «сегодня в 09:40», «вчера в 23:10», «29 декабря в 22:10»: a moment, by this reader's clock.
-function UI.when(t, now)
-    now = now or os.time()
-    local d, today = os.date("*t", t), os.date("*t", now)
+--- «сегодня», «вчера», «29 декабря»: a day, by this reader's clock.
+function UI.day(t, now)
+    local d, today = os.date("*t", t), os.date("*t", now or os.time())
     local function noon(x) return os.time{ year = x.year, month = x.month, day = x.day, hour = 12 } end
     local ago = math.floor((noon(today) - noon(d)) / 86400 + 0.5)
-    local day = ago == 0 and "сегодня" or ago == 1 and "вчера" or d.day .. " " .. UI.MONTHS_GEN[d.month]
-    return string.format("%s в %02d:%02d", day, d.hour, d.min)
+    return ago == 0 and "сегодня" or ago == 1 and "вчера" or d.day .. " " .. UI.MONTHS_GEN[d.month]
+end
+
+--- «сегодня в 09:40», «вчера в 23:10», «29 декабря в 22:10»: a moment.
+function UI.when(t, now)
+    return UI.day(t, now) .. os.date(" в %H:%M", t)
 end
 
 UI.MONTHS_GEN = { "января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря" }
