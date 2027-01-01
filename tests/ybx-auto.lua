@@ -3,6 +3,7 @@ package.path = './polka.koplugin/?.lua;' .. package.path
 for _, n in ipairs{'polka_device','device','ffi/util','libs/libkoreader-lfs','logger','polka_websync','ui/uimanager','docsettings'} do
     package.loaded[n] = {}
 end
+package.loaded['ui/uimanager'] = { scheduleIn=function() end, unschedule=function() end }
 local data, online, request, completed, sent = {}, true, nil, nil, 0
 local id = string.rep("a",32)
 package.loaded.datastorage = {getSettingsDir=function() return "/unused" end}

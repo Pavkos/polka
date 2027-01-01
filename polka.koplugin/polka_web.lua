@@ -11,6 +11,7 @@ The sync itself runs in a forked process (polka_websync), so reading and the
 shell never wait for the network. It starts by itself, never while a book is
 open (the statistics plugin writes the pages read when the book is closed):
   - when Wi‑Fi connects;
+  - when the Kindle wakes up, as soon as its Wi‑Fi is back;
   - a few seconds after a book is closed, if Wi‑Fi is on;
   - every half hour while Wi‑Fi is on;
   - on «Синхронизировать сейчас» (or, without Wi‑Fi, as soon as it connects).
@@ -58,6 +59,10 @@ local inited = false
 local ticking = false
 local suspended = false
 local scheduled = nil   -- the next automatic sync
+-- After sleep the Kindle's own system brings the Wi‑Fi back, in seconds or in a minute, and KOReader is not told
+-- of it: it is looked for this many seconds after the last look.
+local WAKE = { 4, 4, 4, 6, 8, 10, 20, 30 }
+local looking = nil     -- the next look
 
 -- Seconds that do not count while the Kindle sleeps.
 local function mono()
@@ -782,7 +787,12 @@ end
 
 -- Events (forwarded by main.lua) -----------------------------------------------------
 
+local function stopLooking()
+    if looking then UIManager:unschedule(looking); looking = nil end
+end
+
 function Web.onNetworkConnected()
+    stopLooking()
     if not Web.cfg then return end
     local asked = Web.pending
     Web.pending = false
@@ -798,13 +808,29 @@ end
 function Web.onSuspend()
     suspended = true
     stopOpening()
+    stopLooking()
     if scheduled then UIManager:unschedule(scheduled); scheduled = nil end
 end
 
--- The Kindle woke up with Wi‑Fi already on (no «connected» event then).
+-- The reader was picked up: what came meanwhile should be here. With Wi‑Fi on already there is no «connected»
+-- event, and with the one that comes back by itself there is none either.
 function Web.onResume()
     suspended = false
-    if Web.cfg and not Web.pid and online() then Web.request(8) end
+    stopLooking()
+    if not Web.cfg or Web.pid then return end
+    if online() then return Web.request(8) end
+    local n = 0
+    local function look()
+        looking = nil
+        if suspended or not Web.cfg or Web.pid or scheduled then return end
+        if online() then return Web.request(2) end
+        n = n + 1
+        if WAKE[n] then
+            looking = look
+            UIManager:scheduleIn(WAKE[n], look)
+        end
+    end
+    look()
 end
 
 local function tick()
