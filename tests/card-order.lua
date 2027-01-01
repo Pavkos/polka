@@ -112,7 +112,7 @@ check(names(Books:list('*', 'recent')):sub(1, 1) == 'N', 'a new book is at the t
 check(names{ Books:current() } == 'A' and names(Books:recent(2, Books:current().path)) == 'N,C', 'on «Главная» it is among the recent ones, not instead of the one being read')
 check(names(Books:recent(9, '/books/A.epub')) == 'N,C,B' and names(Books:recent(1, '/books/A.epub')) == 'N', 'once, and no more than there is room for')
 files['/books/N.epub'] = now - 2 * day - 50; Books._scan_root = nil; look()
-check(names(Books:recent(9)) == 'C,A,N,B', 'in its place by the day it came')
+check(names(Books:recent(9)) == 'N,C,A,B', 'first also when other books were read after it came')
 files['/books/N.epub'] = now - 4 * day; Books._scan_root = nil; look()
 check(names(Books:recent(9)) == 'C,A,B', 'three days later it is a book like the others')
 files['/books/N.epub'] = now; Books._scan_root = nil; look()

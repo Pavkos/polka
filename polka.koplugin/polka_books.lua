@@ -460,9 +460,8 @@ function Books:current()
     return last
 end
 
--- The book that came last and was not opened anywhere yet: for three days it stands among the recent
--- ones, where one looks for what was just sent here. One, so that a whole library copied here does not
--- push out what is being read.
+-- The book that came last and was not opened anywhere yet: for three days it stands next to the one being
+-- read. One, so that a whole library copied here does not push out what is being read.
 local NEW_DAYS = 3
 function Books:newcomer()
     local now, best = os.time(), nil
@@ -474,17 +473,14 @@ function Books:newcomer()
 end
 
 function Books:recent(limit, exclude)
-    local out, new = {}, self:newcomer()
+    -- what has just come stands first, next to the book being read: here one looks for what was just sent
+    local new, out = self:newcomer(), {}
+    if new and new.path ~= exclude and limit > 0 then out[1] = self:info(new) end
     for _, path in ipairs(self.read_order or {}) do
         if #out >= limit then break end
-        if new and new.mtime >= self.read_at[path] then
-            out[#out + 1], new = self:info(new), nil
-            if #out >= limit then break end
-        end
         local rec = path ~= exclude and self:record(path)
         if rec and not rec.article then out[#out + 1] = self:info(rec) end
     end
-    if new and #out < limit then out[#out + 1] = self:info(new) end
     return out
 end
 
