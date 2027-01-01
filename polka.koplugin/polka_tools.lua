@@ -344,6 +344,7 @@ function Tools.pickShelf(current, on_pick)
     buttons[#buttons + 1] = choice("Без полки", "")
     buttons[#buttons + 1] = {{ text = "Новая полка…", callback = function()
         UIManager:close(dialog)
+        require("polka_keyboard").ready("ru")
         local input
         input = InputDialog:new{
             title = "Новая полка",

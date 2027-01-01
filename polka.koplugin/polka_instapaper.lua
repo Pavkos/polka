@@ -438,6 +438,7 @@ end
 local function trim(s) return util.trim(tostring(s or "")) end
 
 local function enterHere(shell)
+    require("polka_keyboard").ready("en")
     local MultiInputDialog = require("ui/widget/multiinputdialog")
     local dialog
     dialog = MultiInputDialog:new{

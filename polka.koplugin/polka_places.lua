@@ -226,7 +226,14 @@ function Places.merge(last)
         end
     end
     if type(last.positions) == "table" then
+        -- A reader whose clock is ahead (an Xteink's may be by hours) says a time that has not come yet.
+        -- Nothing was read later than it got here: else its place would be «the newest» for hours on.
+        local now = os.time()
+        for _, p in pairs(remote) do
+            if type(p) == "table" and (tonumber(p.t) or 0) > now then p.t = now; changed = true end
+        end
         for _, p in ipairs(last.positions) do
+            if type(p) == "table" and tonumber(p.t) then p.t = math.min(p.t, now) end
             if type(p) == "table" and type(p.id) == "string" and tonumber(p.t) then
                 local cur = remote[p.id]
                 if not cur or (tonumber(cur.t) or 0) < p.t then
@@ -246,6 +253,50 @@ function Places.reset()
     s:saveSetting("ybx_books", {})
     s:saveSetting("declined", {})
     s:flush()
+end
+
+-- Since when this reader has been where it is in a book. The book's settings are written also when it
+-- is only opened and closed: while the place is the one noted here, the reading was then, and a later
+-- place from another device is still the later one.
+local function hereSince(mine, written, percent)
+    local t = type(mine) == "table" and tonumber(mine.t) or 0
+    local noted = type(mine) == "table" and tonumber(mine.percent)
+    percent = tonumber(percent)
+    if t > 0 and noted and percent and math.abs(noted - percent) < 0.003 then return t end
+    return math.max(t, tonumber(written) or 0)
+end
+
+-- path -> checksum of the files here, as the last sync left them; read again once they change.
+local sums
+local function checksums()
+    local file = require("polka_websync").STATE
+    local a = lfs.attributes(file)
+    if not sums or not a or sums.m ~= a.modification or sums.s ~= a.size then
+        local md5 = a and LuaSettings:open(file):readSetting("md5")
+        sums = { m = a and a.modification, s = a and a.size, md5 = type(md5) == "table" and md5 or {} }
+    end
+    return sums.md5
+end
+
+--- path -> { t, percent, kind, model }: where the card's other devices are in the books that are
+-- here. What is read there is read: «Главная» and «Недавние» put it first here too. Two settings
+-- files and no book are opened; the exact place is for the book itself (see the offer below).
+function Places.elsewhere()
+    if not require("polka_web").configured() then return {} end
+    local ok, out = pcall(function()
+        local remote, found, now = open():readSetting("remote"), {}, os.time()
+        if type(remote) ~= "table" or not next(remote) then return found end
+        for path, c in pairs(checksums()) do
+            local r = type(c) == "table" and type(c.h) == "string" and remote[c.h:lower()]
+            local t = type(r) == "table" and tonumber(r.t)
+            local percent = t and tonumber(r.percent)
+            -- (a reader whose clock is ahead is not ahead of today)
+            if percent and t > 0 then found[path] = { t = math.min(t, now), percent = percent, kind = r.kind, model = r.model } end
+        end
+        return found
+    end)
+    if not ok then logger.warn("Polka places: elsewhere:", out) end
+    return ok and out or {}
 end
 
 -- A render-only view of incoming places. Never writes settings, hashes books,
@@ -290,7 +341,7 @@ function Places.displaySnapshot()
             if sidecar then
                 local modified = number(lfs.attributes(sidecar, "modification"))
                 if not modified then return end
-                local_t = math.max(local_t, modified)
+                local_t = hereSince(mine, modified, rec.percent)
             end
             -- Match the existing confirmation's conservative clock-skew margin.
             if t <= local_t + (r.kind == "ybx" and 0 or 30) then return end
@@ -411,9 +462,9 @@ function Places.offer(ui)
     if declined and declined >= r.t then return end
     local mine = tbl("mine")[id]
     local info = ui._polka_place or {}
-    local local_t = math.max(mine and tonumber(mine.t) or 0, info.since or 0)
-    if r.t <= local_t + (r.kind == "ybx" and 0 or 30) then return end
     local here = Places.here(ui)
+    local local_t = hereSince(mine, info.since, here and here.percent)
+    if r.t <= local_t + (r.kind == "ybx" and 0 or 30) then return end
     -- where that is in this book, as this Kindle lays it out
     local page = targetPage(ui, r)
     local pages = ui.document:getPageCount()

@@ -34,7 +34,7 @@ local Net = require("polka_net")
 local Sync = require("polka_websync")
 
 local Web = {
-    VERSION = "1.16.0",
+    VERSION = "1.16.1",
     SERVER = "https://polka.ikorkod.workers.dev",
     cfg = nil,          -- { url, token } while connected
     pid = nil,          -- the sync running now
@@ -501,10 +501,15 @@ local function finished()
             refreshed = true
         end
     end
-    if (last.shared_updated or last.goal_updated) and not refreshed then
+    local places = type(last.positions) == "table" and #last.positions > 0
+    if (last.shared_updated or last.goal_updated or places) and not refreshed then
         local Shell = package.loaded["polka_shell"]
         local shell = Shell and Shell.current
-        if shell and shell.shown then shell:refresh("ui"); refreshed = true end
+        if shell and shell.shown then
+            if places then pcall(require("polka_books").scan, require("polka_books")) end -- what was read elsewhere comes first
+            shell:refresh("ui")
+            refreshed = true
+        end
     end
     if not refreshed then Web.refreshRow() end
     if Web.again then

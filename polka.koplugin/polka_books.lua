@@ -341,7 +341,26 @@ function Books:loadHistory()
             end
         end
     end
-    self.last_read, self.hist = last_read, hist
+    self.last_read, self.hist = last_read, hist -- KOReader's own history, and it stays so
+    self:orderByCard()
+end
+
+-- «Недавние» of the whole card: a book read on the Xteink or the iPhone today is the latest one
+-- here too, opened here before or not. Nothing of this is written or sent anywhere.
+function Books:orderByCard()
+    local read_at, order, elsewhere = {}, {}, {}
+    for path, t in pairs(self.last_read or {}) do read_at[path] = t end
+    for path, r in pairs(require("polka_places").elsewhere()) do
+        if r.t > (read_at[path] or 0) + 30 and lfs.attributes(path, "mode") == "file" then
+            elsewhere[path], read_at[path] = r, r.t
+        end
+    end
+    for path in pairs(read_at) do order[#order + 1] = path end
+    table.sort(order, function(a, b)
+        if read_at[a] ~= read_at[b] then return read_at[a] > read_at[b] end
+        return a < b
+    end)
+    self.read_at, self.read_order, self.elsewhere = read_at, order, elsewhere
 end
 
 -- Returns a record for any path (even outside the books folder).
@@ -380,7 +399,7 @@ function Books:brief(rec)
         rec.key_author = authors and authors ~= "" and sortKey(authors) or "\255"
         rec.key_name = sortKey(rec.name)
         rec.has_cover = m and m.has_cover
-        rec.last_read = self.last_read and self.last_read[rec.path]
+        rec.last_read = self.read_at and self.read_at[rec.path]
         rec._info = true
     end
     return rec
@@ -429,26 +448,43 @@ end
 
 function Books:current()
     local last
-    for _, path in ipairs(self.hist or {}) do
+    for _, path in ipairs(self.read_order or {}) do
         local rec = self:record(path)
         if not rec.article then
             self:info(rec)
-            if rec.status ~= "complete" then return rec end
+            local there = self.elsewhere[path]
+            if rec.status ~= "complete" and not (there and there.percent >= 0.99) then return rec end
             last = last or rec
         end
     end
     return last
 end
 
+-- The book that came last and was not opened anywhere yet: for three days it stands among the recent
+-- ones, where one looks for what was just sent here. One, so that a whole library copied here does not
+-- push out what is being read.
+local NEW_DAYS = 3
+function Books:newcomer()
+    local now, best = os.time(), nil
+    for _, rec in ipairs(self.records or {}) do
+        if not rec.article and not self.read_at[rec.path] and now - rec.mtime < NEW_DAYS * 86400
+                and (not best or rec.mtime > best.mtime) then best = rec end
+    end
+    return best
+end
+
 function Books:recent(limit, exclude)
-    local out = {}
-    for _, path in ipairs(self.hist or {}) do
-        local rec = path ~= exclude and self:record(path)
-        if rec and not rec.article then
-            out[#out + 1] = self:info(rec)
+    local out, new = {}, self:newcomer()
+    for _, path in ipairs(self.read_order or {}) do
+        if #out >= limit then break end
+        if new and new.mtime >= self.read_at[path] then
+            out[#out + 1], new = self:info(new), nil
             if #out >= limit then break end
         end
+        local rec = path ~= exclude and self:record(path)
+        if rec and not rec.article then out[#out + 1] = self:info(rec) end
     end
+    if new and #out < limit then out[#out + 1] = self:info(new) end
     return out
 end
 
@@ -559,16 +595,12 @@ function Books:list(shelf, sort_id, query, filter, articles)
             if ra == 1 and (a.percent or 0) ~= (b.percent or 0) then return (a.percent or 0) > (b.percent or 0) end
             return byTitle(a, b)
         end)
-    else -- recent: read books by last opening, then the rest by date added
+    else -- recent: by the last thing that happened to a book, it was read (on any device) or it came here
+        local function when(rec) return math.max(rec.last_read or 0, rec.mtime or 0) end
         table.sort(out, function(a, b)
-            local ta, tb = a.last_read, b.last_read
-            if ta and tb then
-                if ta ~= tb then return ta > tb end
-                return byTitle(a, b) -- equal timestamps still need a total, deterministic order
-            end
-            if ta or tb then return ta ~= nil end
-            if a.mtime ~= b.mtime then return a.mtime > b.mtime end
-            return byTitle(a, b)
+            local ta, tb = when(a), when(b)
+            if ta ~= tb then return ta > tb end
+            return byTitle(a, b) -- equal timestamps still need a total, deterministic order
         end)
     end
     return out

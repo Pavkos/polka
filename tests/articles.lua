@@ -52,7 +52,9 @@ function Books:loadMeta() self.meta = {} end
 function Books:loadHistory()
     self.last_read = { ['/books/Статьи/Старая.epub'] = 200, ['/books/Проза/Роман.epub'] = 150, ['/books/Проза/Повесть.epub'] = 140, ['/books/Статьи/Прочитанная.epub'] = 210 }
     self.hist = { '/books/Статьи/Прочитанная.epub', '/books/Статьи/Старая.epub', '/books/Проза/Роман.epub', '/books/Проза/Повесть.epub' }
+    self:orderByCard()
 end
+package.loaded.polka_places = { elsewhere = function() return {} end } -- read elsewhere: tests/card-order.lua
 sidecars['/books/Статьи/Прочитанная.epub'] = { 'complete', 1 }
 sidecars['/books/Статьи/Старая.epub'] = { 'reading', 0.4 }
 sidecars['/books/Проза/Роман.epub'] = { 'reading', 0.3 }
@@ -86,7 +88,7 @@ check(names(Books:unreadArticles(3)) == 'Старая,Новая,Page', 'article
 sidecars['/books/Проза/Роман.epub'] = { 'complete', 1 }
 Books:invalidate('/books/Проза/Роман.epub')
 check(Books:current().name == 'Роман.epub', 'everything read: the book opened last')
-Books.hist = { '/books/Статьи/Старая.epub' }
+Books.last_read = { ['/books/Статьи/Старая.epub'] = 200 }; Books:orderByCard()
 check(Books:current() == nil, 'only articles were opened: no book to go on with')
 Books:loadHistory()
 
@@ -131,7 +133,7 @@ package.loaded.polka_ui = ui
 package.loaded.polka_covers = { widget = function(_, w, h) return widget{ w = w, h = h } end, fittedWidth = function(_, w) return w end, prefetch = function() end }
 local covers = {}
 package.loaded.polka_pages = { cover = function(rec, w, h) covers[#covers + 1] = { rec = rec, w = w, h = h }; return widget{ w = w, h = h } end }
-package.loaded.polka_places = { displaySnapshot = function() return function() end end, displayLabel = function() return '' end }
+package.loaded.polka_places = { elsewhere = function() return {} end, displaySnapshot = function() return function() end end, displayLabel = function() return '' end }
 package.loaded['ui/geometry'] = { new = function(_, p) return p end }
 local group = { new = function(_, p) function p:getSize() local h = 0; for _, c in ipairs(self) do h = h + c:getSize().h end; return { w = 100, h = h } end; return p end }
 for _, n in ipairs{ 'horizontalgroup', 'verticalgroup', 'overlapgroup', 'buttondialog', 'container/bottomcontainer', 'container/topcontainer' } do package.loaded['ui/widget/' .. n] = group end

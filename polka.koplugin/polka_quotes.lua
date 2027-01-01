@@ -248,6 +248,7 @@ local function pickBook(shell)
 end
 
 local function search(shell)
+    require("polka_keyboard").ready("ru")
     local st = state(shell)
     local dialog
     dialog = InputDialog:new{

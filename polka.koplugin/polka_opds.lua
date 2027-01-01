@@ -522,6 +522,7 @@ end
 -- Actions ------------------------------------------------------------------------------
 
 local function editCatalog(shell, index)
+    require("polka_keyboard").ready("en")
     local MultiInputDialog = require("ui/widget/multiinputdialog")
     local list = ownCatalogs()
     local c = index and list[index] or {}
@@ -609,6 +610,7 @@ function OPDS.runSearch(shell, level, words)
 end
 
 local function search(shell, level)
+    require("polka_keyboard").ready("ru")
     local dialog
     dialog = InputDialog:new{
         title = "Поиск в каталоге",

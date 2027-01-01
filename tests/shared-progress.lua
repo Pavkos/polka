@@ -52,7 +52,10 @@ data.mine[id]={t=100};check(result().percent==.7,'older pending known place does
 reset();data.declined[id]=1000;check(result()==nil,'declined same place')
 data.declined[id]=1001;check(result()==nil,'declined newer place')
 data.declined[id]=999;check(result().percent==.7,'new incoming place after declined')
-reset();attrs['/sidecar'].modification=999;check(result()==nil,'sidecar recency protects local')
+reset();attrs['/sidecar'].modification=999;data.mine[id].percent=.1;check(result()==nil,'sidecar recency protects local')
+reset();attrs['/sidecar'].modification=999;check(result().percent==.7,'a book only opened and closed does not hide a later place')
+reset();attrs['/sidecar'].modification=999;data.mine[id].t=990;check(result()==nil,'read here later, to the very place noted')
+reset();attrs['/sidecar'].modification=999
 attrs['/sidecar']=nil;check(result()==nil,'unreadable known sidecar fails closed')
 sidecar=nil;check(result().percent==.7,'unopened book can show incoming percent')
 reset();ids[rec.path].s=13;check(result()==nil,'changed file size')
@@ -93,7 +96,7 @@ function ui.sectionHeader(w,t)return widget{w=w,text=t}end
 function ui.hline(w)return widget{w=w,h=1}end
 package.loaded.polka_ui=ui
 local list={rec,other};local left_calls=0;local order_calls=0
-package.loaded.polka_books={SORTS={{id='recent',label='Недавние'}},shelves={},records=list,
+package.loaded.polka_books={SORTS={{id='recent',label='Недавние'}},shelves={},records=list,newcomer=function()end,
  shelfParent=function()end,childShelves=function()return{}end,libraryList=function()order_calls=order_calls+1;return list end,
  info=function(_,r)return r end,current=function()return rec end,recent=function()return{other}end,
  articles=0,unreadArticles=function()return{}end,

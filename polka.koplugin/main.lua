@@ -92,6 +92,8 @@ function Polka:init()
     if not ok then logger.err("Polka: quiet:", err) end
     ok, err = pcall(function() require("polka_sleep").install() end)
     if not ok then logger.err("Polka: sleep screen:", err) end
+    ok, err = pcall(function() require("polka_keyboard").setUp() end)
+    if not ok then logger.err("Polka: keyboard:", err) end
 
     if self.ui.document then
         -- Inside a book: reading like on a Kindle (status line, toolbar, «Aa»).

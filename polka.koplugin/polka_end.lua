@@ -312,6 +312,7 @@ end
 function End:editLine()
     local Marks = require("polka_marks")
     local InputDialog = require("ui/widget/inputdialog")
+    require("polka_keyboard").ready("ru")
     local dialog
     dialog = InputDialog:new{
         title = "Строчка себе",

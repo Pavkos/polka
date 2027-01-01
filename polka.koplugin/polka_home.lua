@@ -105,10 +105,12 @@ local function coverRow(shell, recs, cw, n, max_h, incoming)
         h = max_h
     end
     local row = HorizontalGroup:new{ align = "top" }
-    local shared, has_shared = {}, false
+    local captions, has_shared, shared = {}, false, {}
+    local new = Books:newcomer()
     for i, rec in ipairs(recs) do
         shared[i] = incoming(rec)
-        if shared[i] then has_shared = true end
+        captions[i] = shared[i] and Places.displayLabel(shared[i]) or rec == new and "Новая" or nil
+        if captions[i] then has_shared = true end
     end
     local origin_h = has_shared and UI.text{ text = "Ag", size = 11 }:getSize().h or 0
     h = h - origin_h
@@ -126,7 +128,7 @@ local function coverRow(shell, recs, cw, n, max_h, incoming)
             table.insert(col, UI.vgap(UI.px(3)))
         end
         if has_shared then
-            table.insert(col, remote and UI.text{ text = Places.displayLabel(remote), size = 11,
+            table.insert(col, captions[i] and UI.text{ text = captions[i], size = 11,
                 color = UI.C.text2, max_width = w } or UI.vgap(origin_h))
         end
         table.insert(row, UI.tap(col, function() shell:openBook(rec.path) end, function() shell:bookActions(rec) end))

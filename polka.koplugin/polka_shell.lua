@@ -576,6 +576,7 @@ function Shell:_swipe(ges)
 end
 
 function Shell:search()
+    require("polka_keyboard").ready("ru")
     local dialog
     dialog = InputDialog:new{
         title = "Поиск в библиотеке",
