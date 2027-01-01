@@ -213,7 +213,7 @@ function Toolbar:bottomPanel(W)
     if self.reader.footer and self.reader.footer.percent_finished then
         pct = self.reader.footer.percent_finished
     end
-    local where = UI.tap(UI.text{ text = string.format("Стр. %d из %d · %s", page, pages, UI.percent(pct)), size = 14 },
+    local where = UI.tap(UI.text{ text = string.format("Стр. %d из %d · %s", page, pages, UI.percent(pct, pct >= 1 and self.reader:finished())), size = 14 },
         function() self:closeThen(function() self.ui.gotopage:onShowGotoDialog() end) end)
     local chapter = ""
     pcall(function() chapter = self.ui.toc:getTocTitleByPage(page) or "" end)
@@ -278,7 +278,7 @@ function Toolbar:timeLine(page)
     local book = reader:secsLeft("book", page)
     local text = "Осталось в главе: " .. reader.timeLeft(chapter)
     if book and book - chapter > 30 then
-        text = text .. " · в книге: " .. reader.timeLeft(book)
+        text = text .. " · в книге: " .. reader.timeLeft(book, "book")
     end
     return text
 end

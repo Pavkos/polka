@@ -325,14 +325,17 @@ function Reader:footerMargins()
     return math.max(min, Screen:scaleBySize(m[1] or 0)), math.max(min, Screen:scaleBySize(m[3] or 0))
 end
 
--- 75 s -> "1 мин", 3725 s -> "1 ч 2 мин"
-function Reader.timeLeft(secs)
-    if secs < 60 then return "меньше минуты" end
-    local mins = math.floor(secs / 60 + 0.5)
-    if mins < 60 then return string.format("%d мин", mins) end
-    local h, m = math.floor(mins / 60), mins % 60
-    if m == 0 then return string.format("%d ч", h) end
-    return string.format("%d ч %d мин", h, m)
+-- To the end of the chapter: «5 мин», «1 ч 2 мин», as on the iPhone and the X4 Pro; to the end of
+-- the book it is a guess and says so: «≈ 5 ч».
+function Reader.timeLeft(secs, mode)
+    if mode == "book" then return UI.timeLeft(secs) end
+    return UI.duration(math.max(60, secs))
+end
+
+-- The whole hundred is for a book that is finished, not for its last page.
+function Reader:finished()
+    local summary = self.ui.doc_settings and self.ui.doc_settings:readSetting("summary")
+    return type(summary) == "table" and summary.status == "complete"
 end
 
 -- Average seconds per page: this book first (once there is enough of it),
@@ -392,7 +395,7 @@ function Reader:footerTexts(mode)
     if not pageno then return "", "" end
     local pages = (footer.pages and footer.pages > 0) and footer.pages or doc:getPageCount()
     local pct = footer.percent_finished or (pageno / math.max(1, pages))
-    local right = UI.percent(pct)
+    local right = UI.percent(pct, pct >= 1 and self:finished())
     if mode == "page" then
         return string.format("Стр. %d из %d", pageno, pages), right
     end
@@ -402,7 +405,7 @@ function Reader:footerTexts(mode)
         return string.format("Стр. %d из %d", pageno, pages), right
     end
     local label = mode == "chapter" and "Осталось в главе: " or "Осталось в книге: "
-    return label .. Reader.timeLeft(secs), right
+    return label .. Reader.timeLeft(secs, mode), right
 end
 
 function Reader:footerRegion()

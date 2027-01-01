@@ -675,7 +675,7 @@ local function articleRow(shell, it, cw, s, dir)
     local status
     if path then
         local f = Books:finishInfo(path)
-        if f.status == "complete" or (f.percent or 0) >= 0.98 then
+        if f.status == "complete" then
             status = "✓ прочитано"
         elseif (f.percent or 0) > 0 then
             status = UI.percent(f.percent)

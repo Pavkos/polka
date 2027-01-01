@@ -33,7 +33,7 @@ local function progressLine(rec, remote)
     local text = UI.percent(rec.percent)
     local left = Books:timeLeft(rec)
     if left then
-        text = text .. " · осталось ≈ " .. UI.duration(left)
+        text = text .. " · осталось " .. UI.timeLeft(left)
     end
     return text
 end

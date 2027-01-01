@@ -55,6 +55,15 @@ local SKIP_DIRS = {
     ["$recycle.bin"] = true, ["system volume information"] = true, voice = true,
 }
 
+-- A reader whose books lie among everything else it keeps, a phone above all: not looked into.
+local SKIP_STORAGE = {
+    android = true, dcim = true, pictures = true, movies = true, music = true, alarms = true, notifications = true,
+    ringtones = true, podcasts = true, recordings = true, audiobooks = true, miui = true, whatsapp = true, screenshots = true,
+}
+-- What was downloaded is a book only when nobody keeps anything but books in such a file.
+local DOWNLOADS = { download = true, downloads = true, ["загрузки"] = true }
+local EBOOK = { epub = true, fb2 = true, fbz = true, fb3 = true, mobi = true, azw = true, azw3 = true, prc = true }
+
 local function currentYear()
     return tonumber(os.date("%Y"))
 end
@@ -111,7 +120,11 @@ function Books.isBookName(name)
     return DocumentRegistry:hasProvider(lname)
 end
 
-local function isBookFile(name, path)
+local function isBookFile(name, path, only_books)
+    if only_books then
+        local lname = name:lower()
+        if not EBOOK[lname:match("%.([%w]+)%.zip$") or lname:match("%.([%w]+)$") or ""] then return false end
+    end
     return Books.isBookName(name) and DocumentRegistry:hasProvider(path)
 end
 
@@ -160,7 +173,7 @@ function Books.getRoot()
     if isDir(root) then return root end
     local home = G_reader_settings:readSetting("home_dir")
     if isDir(home) and not isStorageRoot(home) then return home end
-    for _, p in ipairs({ "/mnt/us/Books", "/mnt/us/books", "/mnt/us/documents", "/mnt/onboard/Books" }) do
+    for _, p in ipairs({ "/mnt/us/Books", "/mnt/us/books", "/mnt/us/documents", "/mnt/onboard/Books", "/mnt/ext1/Books", "/storage/emulated/0/Books" }) do
         if isDir(p) then return p end
     end
     if isDir(home) then return home end
@@ -196,24 +209,27 @@ function Books:scan()
     local counts, order, children = {}, {}, {}
     local articles, article_shelves, article_by_name = 0, {}, {}
     local dirs = {}
+    local storage = isStorageRoot(root)
 
     local function walk(dir, mtime, shelf, depth)
         local ok, iter, dir_obj = pcall(lfs.dir, dir)
         if not ok or not iter then return end
         dirs[dir] = mtime
         local article = Books.isArticleShelf(shelf)
+        local only_books = storage and shelf and DOWNLOADS[lower(shelf:match("^[^/]+"))]
         for name in iter, dir_obj do
             if name ~= "." and name ~= ".." and name:sub(1, 1) ~= "." then
                 local path = dir .. "/" .. name
                 local attr = lfs.attributes(path)
                 if attr and attr.mode == "directory" then
-                    if depth < 6 and not name:match("%.sdr$") and not SKIP_DIRS[name:lower()] then
+                    if depth < 6 and not name:match("%.sdr$") and not SKIP_DIRS[name:lower()]
+                            and not (storage and depth == 0 and SKIP_STORAGE[name:lower()]) then
                         local next_shelf = shelf
                         if depth == 0 then next_shelf = name
                         elseif depth == 1 then next_shelf = shelf .. "/" .. name end
                         walk(path, attr.modification, next_shelf, depth + 1)
                     end
-                elseif attr and attr.mode == "file" and isBookFile(name, path) then
+                elseif attr and attr.mode == "file" and isBookFile(name, path, only_books) then
                     local rec = {
                         path = path, name = name, dir = dir, shelf = shelf,
                         mtime = attr.modification or 0, article = article,
@@ -479,7 +495,7 @@ Books.SORTS = {
     { id = "recent", label = "Недавние" },
     { id = "title", label = "Название" },
     { id = "author", label = "Автор" },
-    { id = "added", label = "Новые файлы" },
+    { id = "added", label = "Новые" },
     { id = "progress", label = "Прогресс" },
 }
 -- For articles «Новые» comes first: the newest above, what is read below.
@@ -500,15 +516,14 @@ function Books:childShelves(shelf)
 end
 
 Books.FILTERS = {
-    { id = "all", label = "Все" }, { id = "new", label = "Новые" },
-    { id = "reading", label = "Читаю" }, { id = "almost", label = "Почти дочитал" },
-    { id = "complete", label = "Прочитано" }, { id = "abandoned", label = "Отложено" },
+    { id = "all", label = "Все" }, { id = "reading", label = "Читаю" }, { id = "new", label = "Не начаты" },
+    { id = "complete", label = "Прочитано" }, { id = "almost", label = "Почти дочитал" }, { id = "abandoned", label = "Отложены" },
 }
 
 local function matches(rec, filter)
     local pct = tonumber(rec.percent) or 0
     if rec.status == "abandoned" then return filter == "abandoned" end
-    if rec.status == "complete" or pct >= 0.99 then return filter == "complete" end
+    if rec.status == "complete" then return filter == "complete" end
     if rec.status == "new" then return filter == "new" end
     return filter == "reading" or (filter == "almost" and pct >= 0.8)
 end
@@ -618,6 +633,7 @@ function Books:finishInfo(path)
                 local stats = ds:readSetting("stats")
                 c.pages = tonumber(ds:readSetting("doc_pages")) or (type(stats) == "table" and tonumber(stats.pages)) or nil
                 c.md5 = ds:readSetting("partial_md5_checksum")
+                c.copy = ds:readSetting("polka_copy")
                 c.quotes = Books.quotesFrom(ds:readSetting("annotations"))
             end
         end

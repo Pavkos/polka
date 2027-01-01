@@ -118,10 +118,7 @@ end
 local function comparison(cw, label, summary, seconds)
     return UI.tap(header(cw, label, summary .. "  ›"), function()
         local r = Stats.periods(seconds)
-        local function time(n)
-            if n > 0 and n < 60 then return n .. " с" end
-            return UI.duration(n, false)
-        end
+        local time = UI.duration
         require("polka_sheet"):new{
             title = "7 и 30 дней",
             rows = {

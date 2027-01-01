@@ -1,0 +1,27 @@
+{
+  "about": "Examples for docs/RULES.md. The tests of every app read this file: change it here and copy it.",
+  "duration": [[0, "0 мин"], [59, "0 мин"], [60, "1 мин"], [599, "9 мин"], [3580, "59 мин"], [3600, "1 ч"], [3659, "1 ч"], [6588, "1 ч 49 мин"], [7200, "2 ч"], [90061, "25 ч 1 мин"], [359999, "99 ч 59 мин"], [363540, "100 ч"]],
+  "percent": [
+    { "share": 0, "done": false, "text": "0 %" }, { "share": 0.0099, "done": false, "text": "0 %" }, { "share": 0.29, "done": false, "text": "29 %" },
+    { "share": 0.619, "done": false, "text": "61 %" }, { "share": 0.999, "done": false, "text": "99 %" }, { "share": 1, "done": false, "text": "99 %" }, { "share": 0.42, "done": true, "text": "100 %" }
+  ],
+  "left": [[20, "≈ 1 мин"], [2400, "≈ 40 мин"], [3569, "≈ 59 мин"], [3570, "≈ 1 ч"], [5399, "≈ 1 ч"], [5400, "≈ 2 ч"], [18000, "≈ 5 ч"]],
+  "page_seconds": [[0, 0], [4, 0], [5, 5], [90, 90], [120, 120], [121, 120], [7200, 120]],
+  "time_left": [
+    { "why": "ten hours for half of the book", "percent": 0.5, "pages": 400, "sittings": [{ "seconds": 36000, "pages": 400, "first": 1, "last": 400, "total": 800 }], "seconds": 36000 },
+    { "why": "two screens, one book: a quarter on each", "percent": 0.5, "pages": 300, "sittings": [{ "seconds": 7200, "pages": 75, "first": 1, "last": 75, "total": 300 }, { "seconds": 7200, "pages": 410, "first": 250, "last": 500, "total": 1000 }], "seconds": 14400 },
+    { "why": "a reader that counts no pages says from and to", "percent": 0.63, "pages": null, "sittings": [{ "seconds": 60, "pages": 0, "first": 5300, "last": 6300, "total": 10000 }], "seconds": 222 },
+    { "why": "a jump through the contents is not reading", "percent": 0.6, "pages": 300, "sittings": [{ "seconds": 3600, "pages": 40, "first": 0, "last": 50, "total": 1000 }, { "seconds": 3600, "pages": 41, "first": 50, "last": 100, "total": 1000 }, { "seconds": 300, "pages": 3, "first": 100, "last": 600, "total": 1000 }], "seconds": 28800 },
+    { "why": "too little to go by", "percent": 0.01, "pages": 300, "sittings": [{ "seconds": 40, "pages": 2, "first": 1, "last": 2, "total": 300 }], "seconds": null },
+    { "why": "finished", "percent": 1, "pages": 300, "sittings": [{ "seconds": 36000, "pages": 300, "first": 1, "last": 300, "total": 300 }], "seconds": null }
+  ],
+  "finished": [
+    { "why": "opened on the phone after the Kindle had finished it", "events": [["kindle", "complete", "2026-12-28"], ["iphone", "reading"]], "status": "complete", "day": "2026-12-28" },
+    { "why": "opened on the Kindle after the phone", "events": [["iphone", "complete", "2026-12-28"], ["kindle", "reading"]], "status": "complete", "day": "2026-12-28" },
+    { "why": "opened on an Xteink", "events": [["kindle", "complete", "2026-12-28"], ["xteink", "reading"]], "status": "complete", "day": "2026-12-28" },
+    { "why": "finished on two devices: the first day", "events": [["kindle", "complete", "2026-12-28"], ["iphone", "complete", "2026-12-30"]], "status": "complete", "day": "2026-12-28" },
+    { "why": "the mark was taken off where it was set", "events": [["kindle", "complete", "2026-12-28"], ["kindle", "reading"]], "status": "reading", "day": null },
+    { "why": "taken off, then finished again", "events": [["iphone", "complete", "2026-12-28"], ["iphone", "reading"], ["iphone", "complete", "2026-12-31"]], "status": "complete", "day": "2026-12-31" },
+    { "why": "being read", "events": [["xteink", "reading"]], "status": "reading", "day": null }
+  ]
+}

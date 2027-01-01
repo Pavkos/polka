@@ -76,7 +76,7 @@ end
 local group={new=function(_,p)return widget(p)end}
 for _,n in ipairs{'ui/widget/horizontalgroup','ui/widget/verticalgroup','ui/widget/overlapgroup','ui/widget/container/topcontainer','ui/widget/container/bottomcontainer','ui/geometry','ui/widget/buttondialog'}do package.loaded[n]=group end
 local ui={C={paper=1,ink=0,mid=.5,text2=.4,text3=.6,line=.8},px=function(v)return v end,
- percent=function(v)return math.floor(v*100+.5)..'%'end,duration=function()return'LOCAL ESTIMATE'end,
+ percent=function(v)return math.floor(v*100+.5)..'%'end,duration=function()return'LOCAL ESTIMATE'end,timeLeft=function()return'LOCAL ESTIMATE'end,
  books=function(n)return tostring(n)end,plural=function()return'полки'end}
 function ui.text(p)texts[#texts+1]=p.text;return widget(p)end
 ui.para=ui.text

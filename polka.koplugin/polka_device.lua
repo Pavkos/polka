@@ -95,6 +95,7 @@ end
 function Dev.brandOf(kind, model)
     if kind == "xteink" then return "Xteink" end
     if kind == "iphone" then return "iPhone" end
+    if kind == "web" then return "сайте" end
     if kind ~= "kindle" then return nil end
     local first = type(model) == "string" and model:match("^(%a+)") or nil
     if first then
@@ -105,6 +106,19 @@ function Dev.brandOf(kind, model)
         if low == "koreader" then return "KOReader" end
     end
     return "Kindle"
+end
+
+--- Another device of the card after «с»: «iPhone», «Xteink X4 Pro», «сайта», «другого Kindle».
+function Dev.fromName(kind, model)
+    if kind == "web" then return "сайта" end
+    if kind == "ybx" then return "Яндекс Книг" end
+    if kind == "xteink" then -- an X4 Pro, an X3 or a Metalio: the card can have several
+        local m = type(model) == "string" and model or ""
+        return m ~= "" and #m <= 24 and m or "Xteink"
+    end
+    local name = Dev.brandOf(kind, model)
+    if kind == "kindle" and name == Dev.brand() then return "другого " .. name end
+    return name or "другого устройства"
 end
 
 return Dev

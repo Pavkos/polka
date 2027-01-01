@@ -150,15 +150,22 @@ function Polka:onReaderReady()
     pcall(function() require("polka_quiet").onReaderReady(self) end)
     local Places = require("polka_places")
     UI.safely(Places.opened, self.ui)
+    -- This copy of the book: after it a list without the quotes sent before means that they were
+    -- deleted, and not that the file was taken anew (polka_websync).
+    local ds = self.ui and self.ui.doc_settings
+    if ds and not ds:readSetting("polka_copy") then ds:saveSetting("polka_copy", string.format("%x", os.time())) end
     local jump = state.pending_jump
     state.pending_jump = nil
     local doc = self.ui and self.ui.document
     if not (jump and doc and doc.file == jump.file) then
         local ui = self.ui
         UI.safely(Web.checkOpening, ui)
-        UIManager:scheduleIn(1, function()
-            if ui.document then UI.safely(Places.offer, ui) end
-        end)
+        -- Everything of KOReader's is ready then, and the first page is not drawn yet.
+        local later = ui.registerPostReaderReadyCallback or ui.registerPostReadyCallback
+        local function resume()
+            if ui.document then UI.safely(Places.resume, ui, true) end
+        end
+        if later then later(ui, resume) else UIManager:nextTick(resume) end
     end
     -- (an open that was cancelled — "Open this file?" → Cancel — must not
     -- make the same book jump much later)
@@ -179,11 +186,14 @@ function Polka:onReaderReady()
     end
 end
 
--- When the reader was last in the book (see Places.record).
-function Polka:onPageUpdate()
-    if self.ui and self.ui.document then require("polka_places").moved(self.ui) end
+-- When the reader was last in the book (see Places.record), and whether this is its end.
+function Polka:onPageUpdate(page)
+    if not (self.ui and self.ui.document) then return end
+    local Places = require("polka_places")
+    require("polka_done").turned(self.ui, page, Places.going)
+    Places.moved(self.ui)
 end
-Polka.onPosUpdate = Polka.onPageUpdate
+function Polka:onPosUpdate(_, page) self:onPageUpdate(page) end
 
 -- The cover is closed with the book open: the place is noted now (it is sent by the
 -- next sync, also one that starts with the book still open), not only when the book
@@ -206,8 +216,10 @@ end
 -- (By CloseWidget time ui.document is already gone, so test self.reader.)
 function Polka:onCloseDocument()
     pcall(function() require("polka_room").stop() end)
+    pcall(function() require("polka_strip").drop(self.ui) end)
     if self.reader then self.reader:onClose() end
     if self.ui and self.ui.document then
+        pcall(require("polka_done").closing, self.ui)
         local ok, err = pcall(require("polka_places").record, self.ui)
         if not ok then logger.warn("Polka: place:", err) end
     end

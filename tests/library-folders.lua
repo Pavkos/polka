@@ -104,4 +104,31 @@ check(d=='/books'and n=='','nested traversal refused')
 d,n=Tools.shelfDir('root.epub/Child')
 check(d=='/books'and n=='','existing file is not replaced by directory')
 check(table.concat(Tools.shelves(),','):find('History/Asia',1,true)~=nil,'upload picker includes child shelves')
+-- A reader whose books lie in the storage it keeps everything in: a phone, a PocketBook
+do
+    local root = '/storage/emulated/0'
+    entries, nodes = {}, {}
+    for _, p in ipairs{ root..'/Android/data/x/help.html', root..'/DCIM/list.txt', root..'/Download/ticket.pdf', root..'/Download/novel.epub',
+            root..'/Download/old.fb2.zip', root..'/Download/sub/notes.txt', root..'/Novels/war.pdf', root..'/Novels/peace.epub' } do
+        local parent, name = p:match('^(.*)/([^/]+)$'); entries[parent] = entries[parent] or {}; entries[parent][name] = true
+        nodes[p] = { mode = 'file', modification = 1 }
+        while parent ~= root do
+            nodes[parent] = { mode = 'directory', modification = 1 }
+            local up, n = parent:match('^(.*)/([^/]+)$'); entries[up] = entries[up] or {}; entries[up][n] = true; parent = up
+        end
+    end
+    nodes[root] = { mode = 'directory', modification = 1 }
+    local home = root
+    G_reader_settings = { readSetting = function(_, k) if k == 'home_dir' then return home end end }
+    check(Books.getRoot() == root, 'no folder of books: the storage itself')
+    Books:scan()
+    local have = {}
+    for _, r in ipairs(Books.records) do have[r.name] = true end
+    check(have['novel.epub'] and have['old.fb2.zip'] and have['war.pdf'] and have['peace.epub'] and #Books.records == 4, 'books of the phone, and not its papers')
+    nodes[root..'/Books'] = { mode = 'directory', modification = 1 }; entries[root..'/Books'] = {}; entries[root]['Books'] = true
+    check(Books.getRoot() == root..'/Books', 'a folder of books is taken first')
+    home = '/mnt/ext1'; nodes[home] = { mode = 'directory', modification = 1 }; nodes['/mnt/ext1/Books'] = { mode = 'directory', modification = 1 }
+    nodes[root..'/Books'] = nil
+    check(Books.getRoot() == '/mnt/ext1/Books', 'a PocketBook too')
+end
 print('library folders: '..checks..' checks passed')

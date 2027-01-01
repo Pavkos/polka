@@ -6,16 +6,18 @@ When a book is closed after reading, Polka notes where the reader stopped,
 in forms both kinds of readers understand: percent, the EPUB spine item
 (0-based) and how far into it (frac), and KOReader's own xpointer. The next
 sync sends these and brings back the places the card's other readers
-(another Kindle, an Xteink, the iPhone app) reached since. When a book is opened and another
-reader got further in it later than this Kindle did, a small sheet offers to
-go there: «Продолжить с места на Xteink?» — «Перейти» / «Остаться».
+(another Kindle, an Xteink, the iPhone app) reached since. A book opens at once at
+the newest of them, before its first page is drawn, and a strip at the foot says
+whose it is and leads back (polka_strip): «Продолжили с iPhone · вчера в 23:10»,
+«Вернуться». A book taken off this reader and brought back opens where it was left.
 
 Everything lives in settings/polka_places.lua (written only here, in
 KOReader itself; the sync process reads it):
   mine      book id -> the last place here { t, percent, spine, frac, xp }
   pending   book id -> true: not sent yet
   remote    book id -> the newest place from another reader
-  declined  book id -> the time of a place the reader chose to ignore
+  declined  book id -> the time of the last place from elsewhere the book opened at
+  refused   book id -> the time of a place the reader went back from
 Book ids are KOReader's partial MD5 of the file, the same on every reader.
 ]]
 
@@ -126,7 +128,7 @@ local function targetPage(ui, r)
     local doc = ui.document
     local pages = doc:getPageCount()
     if ui.rolling and r.kind == "kindle" and type(r.xp) == "string" and r.xp ~= "" then
-        -- another Kindle's exact place, where «Перейти» goes
+        -- another KOReader's exact place
         local ok, page = pcall(function()
             if doc.isXPointerInDocument and not doc:isXPointerInDocument(r.xp) then return nil end
             return doc:getPageFromXPointer(r.xp)
@@ -151,8 +153,11 @@ function Places.opened(ui)
         start = Places.here(ui),
         since = 0,
     }
+    local ds, been = ui.doc_settings, false
+    for _, k in ipairs({ "percent_finished", "last_xpointer", "last_page" }) do been = been or ds and ds:readSetting(k) ~= nil end
+    -- (settings without a place say only «Прочитано», which came from another device)
     local ok, sidecar = pcall(DocSettings.findSidecarFile, DocSettings, ui.document.file)
-    if ok and sidecar then
+    if been and ok and sidecar then
         ui._polka_place.since = lfs.attributes(sidecar, "modification") or 0
     end
 end
@@ -192,8 +197,10 @@ end
 
 --- A page was turned (or the text scrolled): when the reader was last here.
 function Places.moved(ui)
+    if Places.going then return end -- taken there, not read up to there
     local info = ui and ui._polka_place
     if info then info.moved_at = os.time() end
+    if ui and ui._polka_strip then require("polka_strip").drop(ui) end
 end
 
 --- What a finished sync brought (polka_web): sent places stop being pending,
@@ -228,6 +235,7 @@ function Places.merge(last)
     if type(last.positions) == "table" then
         for _, p in ipairs(last.positions) do
             if type(p) == "table" and type(p.id) == "string" and tonumber(p.t) then
+                -- (this reader's own place, `own`, comes back for a book that was brought here again)
                 local cur = remote[p.id]
                 if not cur or (tonumber(cur.t) or 0) < p.t then
                     remote[p.id] = p
@@ -245,6 +253,7 @@ function Places.reset()
     s:saveSetting("remote", {})
     s:saveSetting("ybx_books", {})
     s:saveSetting("declined", {})
+    s:saveSetting("refused", {})
     s:flush()
 end
 
@@ -306,26 +315,20 @@ function Places.displayLabel(remote)
     return "На " .. (name or "устройстве") .. " · " .. require("polka_ui").percent(remote.percent)
 end
 
--- Offering a newer place ------------------------------------------------------------
+-- Opening at the newest place ------------------------------------------------------
 
--- «на другом Kindle», «на Kobo»: the other reader by its brand (the site sends the model).
-local function readerName(kind, model)
-    local Dev = require("polka_device")
-    local name = Dev.brandOf(kind, model)
-    if not name then return "другой читалке" end
-    if kind == "kindle" and name == Dev.brand() then return "другом " .. name end
-    return name
+--- «Продолжили с iPhone · вчера в 23:10»: whose place the book opened at.
+function Places.resumedFrom(r)
+    if r.own then return "Место, где вы остановились" end
+    local line = "Продолжили с " .. require("polka_device").fromName(r.kind, r.model)
+    local t, now = tonumber(r.t) or 0, os.time()
+    -- (a clock that was never set says nothing about the moment)
+    if t < 1600000000 or now < 1600000000 then return line end
+    return line .. " · " .. require("polka_ui").when(math.min(t, now), now)
 end
 
-local function pct(p)
-    return require("polka_ui").percent(p)
-end
-
---- Goes to a place from another reader (the place here stays reachable with "back").
-function Places.go(ui, r)
+local function goTo(ui, r)
     local doc = ui.document
-    if not doc then return end
-    if ui.link and ui.link.addCurrentLocationToStack then ui.link:addCurrentLocationToStack() end
     local done = false
     if ui.rolling then
         if r.kind == "kindle" and type(r.xp) == "string" and r.xp ~= ""
@@ -354,10 +357,57 @@ function Places.go(ui, r)
         ui:handleEvent(Event:new("GotoPage", math.max(1, math.min(pages, math.floor(r.percent * pages + 0.5)))))
         done = true
     end
-    if done and ui._polka_place then
+    return done
+end
+
+-- Going somewhere by itself turns pages like a reader does: not to be taken for reading.
+local function byItself(fn, ...)
+    Places.going = true
+    local ok, res = pcall(fn, ...)
+    Places.going = nil
+    if not ok then logger.warn("Polka places: go:", res) end
+    return ok and res
+end
+
+--- Goes to a place from elsewhere (the place here stays reachable with "back").
+function Places.go(ui, r)
+    if not ui.document then return end
+    if ui.link and ui.link.addCurrentLocationToStack then ui.link:addCurrentLocationToStack() end
+    if byItself(goTo, ui, r) and ui._polka_place then
         -- going there is not reading: the place here changes only once the reader moves on
         ui._polka_place.jumped = Places.here(ui)
     end
+end
+
+--- «Вернуться»: to the place this reader had, which is then no news to the card.
+function Places.back(ui, id, r, here)
+    if not ui.document then return end
+    tbl("declined")[id], tbl("refused")[id] = r.t, r.t
+    flush()
+    byItself(function()
+        if ui.link and ui.link.onGoBackLink and ui.link.location_stack and #ui.link.location_stack > 0 then
+            ui.link:onGoBackLink()
+        elseif ui.rolling and here.xp then
+            ui:handleEvent(Event:new("GotoXPointer", here.xp))
+        elseif here.page then
+            ui:handleEvent(Event:new("GotoPage", here.page))
+        end
+    end)
+    local info = ui._polka_place
+    if info then info.start, info.jumped = Places.here(ui), nil end
+end
+
+-- Goes there and says so. `here`: where this reader was.
+local function resumeAt(ui, id, r, here)
+    Places.go(ui, r)
+    local info = ui._polka_place
+    if not info or not info.jumped then return false end
+    require("polka_strip").show(ui, {
+        text = Places.resumedFrom(r),
+        button = (tonumber(here.page) or 1) > 1 and "Вернуться" or "В начало",
+        back = function() Places.back(ui, id, r, here) end,
+    })
+    return true
 end
 
 -- Only the linked physical EPUB may start a network check.
@@ -395,47 +445,51 @@ function Places.applyYbx(ui, opening, id, reply)
        (mine and (tonumber(mine.t) or 0) > (tonumber(r.base) or 0)) or
        r.t <= (tonumber(tbl("declined")[id]) or 0) then return end
     -- Discard any external XPath or chapter fields. Do not echo a programmatic jump.
-    Places.go(ui, {kind = "ybx", percent = r.percent})
-    if opening.jumped then tbl("declined")[id] = r.t; flush() end
-end
-
---- Called once the book is on screen: offers a newer place from another reader.
-function Places.offer(ui)
-    local Web = require("polka_web")
-    if not Web.configured() or not ui.document then return end
-    local id = Places.bookId(ui)
-    local r = id and tbl("remote")[id]
-    if type(r) ~= "table" or not tonumber(r.t) then return end
-    if r.kind == "ybx" and tbl("ybx_books")[id] then return end
-    local declined = tonumber(tbl("declined")[id])
-    if declined and declined >= r.t then return end
-    local mine = tbl("mine")[id]
-    local info = ui._polka_place or {}
-    local local_t = math.max(mine and tonumber(mine.t) or 0, info.since or 0)
-    if r.t <= local_t + (r.kind == "ybx" and 0 or 30) then return end
-    local here = Places.here(ui)
-    -- where that is in this book, as this Kindle lays it out
-    local page = targetPage(ui, r)
-    local pages = ui.document:getPageCount()
-    local there = (pages and pages > 0) and page / pages or (r.percent or 0)
-    if here and (math.abs(here.percent - there) < 0.003 or (here.page and here.page == page)) then return end
-    local Sheet = require("polka_sheet")
-    local function decline()
+    if resumeAt(ui, id, { kind = "ybx", percent = r.percent, t = r.t }, here) then
         tbl("declined")[id] = r.t
         flush()
     end
-    Sheet:new{
-        title = r.kind == "ybx" and "Продолжить с места в Яндекс Книгах?" or "Продолжить с места на " .. readerName(r.kind, r.model) .. "?",
-        body = string.format("Там — %s, стр. %d. Здесь — %s.", pct(there), page, here and pct(here.percent) or "начало"),
-        buttons = {
-            { text = "Перейти", primary = true, callback = function()
-                decline() -- asked and answered
-                require("polka_ui").safely(Places.go, ui, r)
-            end },
-            { text = "Остаться", callback = decline },
-        },
-        on_dismiss = decline,
-    }:show()
+end
+
+-- The place to open the book at, or nil: it is already there.
+local function newest(id, info)
+    local mine, r = tbl("mine")[id], nil
+    if require("polka_web").configured() then r = tbl("remote")[id] end
+    if type(r) ~= "table" or not tonumber(r.t) or (r.kind == "ybx" and tbl("ybx_books")[id]) then r = nil end
+    local mine_t = type(mine) == "table" and tonumber(mine.t) or 0
+    if (info.since or 0) > 0 then
+        -- read here before: only what is later, and only once
+        if not r or (tonumber(tbl("declined")[id]) or 0) >= r.t
+                or r.t <= math.max(mine_t, info.since, tonumber(info.moved_at) or 0) + (r.kind == "ybx" and 0 or 30) then return nil end
+        return r
+    end
+    -- A new copy of the book. If it has been here before, this reader's own place still counts;
+    -- one that was read to the end is opened to be read again.
+    if mine_t > 0 and (not r or mine_t >= r.t) then
+        r = { own = true, kind = "kindle", t = mine_t, percent = mine.percent, spine = mine.spine, frac = mine.frac, xp = mine.xp }
+    end
+    if not r or (tonumber(r.percent) or 0) >= 0.99 or (tonumber(tbl("refused")[id]) or 0) >= r.t then return nil end
+    return r
+end
+
+--- Called when the book is ready and not drawn yet: opens it at the newest place. Called again
+-- when a sync has brought news with the book open: a page turned here since then is newer.
+function Places.resume(ui, opening)
+    local info = ui._polka_place
+    if opening and info then info.moved_at = nil end
+    local id = ui.document and info and Places.bookId(ui)
+    local r = id and newest(id, info)
+    local here = r and Places.here(ui)
+    if not here then return end
+    -- where that is in this book, as this reader lays it out
+    local page = targetPage(ui, r)
+    local pages = ui.document:getPageCount()
+    local there = (pages and pages > 0) and page / pages or (r.percent or 0)
+    if math.abs(here.percent - there) < 0.003 or (here.page and here.page == page) then return end
+    if resumeAt(ui, id, r, here) and (info.since or 0) > 0 then
+        tbl("declined")[id] = r.t -- once: with a wrong clock it would come again and again
+        flush()
+    end
 end
 
 return Places

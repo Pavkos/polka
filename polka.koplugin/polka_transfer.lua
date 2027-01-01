@@ -644,7 +644,7 @@ function Transfer.build(shell, W, H)
         elseif e.failed then
             status = "не загрузилась"
         elseif e.progress then
-            status = UI.percent(e.progress)
+            status = UI.percent(e.progress, e.progress and e.progress >= 1)
         end
         -- "Медленная книга" / "EPUB · 3,0 МБ · Новая полка"
         local base, ext = e.name:match("^(.-)%.([%w]+%.[zZ][iI][pP])$")

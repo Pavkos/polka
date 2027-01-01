@@ -583,28 +583,34 @@ function UI.articles(n)
     return string.format("%d %s", n, UI.plural(n, "статья", "статьи", "статей"))
 end
 
--- 3725 s -> "1 ч 2 мин", 600 -> "10 мин"
+-- Numbers and times the one way Polka says them on every device: the site's docs/RULES.md,
+-- its examples in tests/rules.json. A no-break space between a number and its unit.
+
+-- «1 ч 49 мин»: never more than was read, no seconds; from a hundred hours on the minutes say nothing.
 function UI.duration(secs, short)
-    secs = math.floor(secs or 0)
-    local h = math.floor(secs / 3600)
-    local m = math.floor((secs % 3600) / 60)
-    if h > 0 then
-        if short or m == 0 then return string.format("%d ч", h) end
-        return string.format("%d ч %d мин", h, m)
-    end
-    return string.format("%d мин", m)
+    local m = math.floor(math.max(0, tonumber(secs) or 0) / 60)
+    local h = math.floor(m / 60)
+    if h == 0 then return string.format("%d\194\160мин", m) end
+    if short or m % 60 == 0 or h >= 100 then return string.format("%d\194\160ч", h) end
+    return string.format("%d\194\160ч %d\194\160мин", h, m % 60)
 end
 
--- How much is read, the one way Polka says it everywhere: "62 %" — rounded
--- down (never more than was read), a no-break space before the sign, as on
--- the site. p is a fraction (0.62).
-function UI.percentNumber(p)
-    p = tonumber(p) or 0
-    return math.max(0, math.min(100, math.floor(p * 100 + 1e-6)))
+-- «≈ 40 мин», «≈ 5 ч»: a guess does not pretend to know the minutes of the fifth hour.
+function UI.timeLeft(secs)
+    secs = tonumber(secs) or 0
+    if secs < 3570 then return string.format("≈\194\160%d\194\160мин", math.max(1, math.floor(secs / 60 + 0.5))) end
+    return string.format("≈\194\160%d\194\160ч", math.floor(secs / 3600 + 0.5))
 end
 
-function UI.percent(p)
-    return string.format("%d\194\160%%", UI.percentNumber(p))
+-- How much is read, of a hundred: rounded down, and the whole hundred is for a finished book
+-- alone (`done`). p is a fraction (0.62).
+function UI.percentNumber(p, done)
+    if done then return 100 end
+    return math.max(0, math.min(99, math.floor((tonumber(p) or 0) * 100 + 1e-6)))
+end
+
+function UI.percent(p, done)
+    return string.format("%d\194\160%%", UI.percentNumber(p, done))
 end
 
 -- Thin space thousands separator: 12345 -> "12 345"
@@ -612,6 +618,16 @@ function UI.number(n)
     local s = tostring(math.floor(n or 0))
     local out = s:reverse():gsub("(%d%d%d)", "%1 "):reverse()
     return (out:gsub("^ ", ""))
+end
+
+--- «сегодня в 09:40», «вчера в 23:10», «29 декабря в 22:10»: a moment, by this reader's clock.
+function UI.when(t, now)
+    now = now or os.time()
+    local d, today = os.date("*t", t), os.date("*t", now)
+    local function noon(x) return os.time{ year = x.year, month = x.month, day = x.day, hour = 12 } end
+    local ago = math.floor((noon(today) - noon(d)) / 86400 + 0.5)
+    local day = ago == 0 and "сегодня" or ago == 1 and "вчера" or d.day .. " " .. UI.MONTHS_GEN[d.month]
+    return string.format("%s в %02d:%02d", day, d.hour, d.min)
 end
 
 UI.MONTHS_GEN = { "января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря" }

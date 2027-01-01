@@ -19,7 +19,8 @@ end
 check('all',5,a); check('new',1,a); check('reading',2,b); check('almost',1,b)
 check('complete',1,d); check('abandoned',1,e)
 v.shelf='x'; check('complete',0); check('almost',1,b)
-b.percent=.99; books.generation=books.generation+1; check('almost',0); check('complete',1,b)
+b.percent=.99; books.generation=books.generation+1; check('almost',1,b); check('complete',0) -- the last page is not yet «Прочитано»
+b.status='complete'; books.generation=books.generation+1; check('almost',0); check('complete',1,b)
 v.query='c'; check('reading',1,c); check('complete',0)
 local stats = require('polka_stats')
 local days = {[0]=60,[1]=60,[2]=120,[7]=240,[13]=120,[14]=180,[29]=480,[30]=100000}

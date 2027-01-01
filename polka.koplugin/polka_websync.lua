@@ -383,11 +383,27 @@ local function anchor(q)
     return tostring(p or "")
 end
 
+-- The quotes sent for a book: { c = the copy of the book they were in, ids = "<id> <id> …" }.
+-- One that was there and is not any more was deleted by hand; in another copy of the book
+-- (taken off this reader and brought back) they are only not here, and stay with the card.
+local function quotesGone(before, copy, now)
+    if type(before) ~= "table" or before.c ~= copy or type(before.ids) ~= "string" then return nil end
+    local have, gone = {}, {}
+    for _, id in ipairs(now) do have[id] = true end
+    for id in before.ids:gmatch("%x+") do
+        if not have[id] then gone[#gone + 1] = id end
+    end
+    return gone[1] and gone or nil
+end
+
 -- Rows for the books whose status or place changed since `sent` (id -> mark),
--- every highlight of the books whose sidecar changed since `hl_seen`.
-function Sync.history(by_path, sent, hl_seen)
+-- every highlight of the books whose sidecar changed since `hl_seen`, and where the books are.
+-- `hl_ids`: path -> the quotes sent for it (quotesGone).
+function Sync.history(by_path, sent, hl_seen, hl_ids)
     local Books = require("polka_books")
     local rows, marks, highlights, hl_now = {}, {}, {}, {}
+    local paths, ids_now = {}, {}
+    hl_ids = hl_ids or {}
     local done = {}
     local hist = history()
     for k, item in ipairs(hist) do
@@ -408,26 +424,51 @@ function Sync.history(by_path, sent, hl_seen)
                         }
                         local mark = table.concat({ row.status, tostring(row.percent), row.finished or "",
                                                     tostring(row.last_open), tostring(row.pages) }, "|")
-                        marks[id] = mark
+                        marks[id], paths[path] = mark, id
                         if sent[id] ~= mark then rows[#rows + 1] = row end
                         local mtime = lfs.attributes(sidecar, "modification")
-                        hl_now[path] = mtime
-                        if hl_seen[path] ~= mtime then
-                            local items = {}
+                        hl_now[path], ids_now[path] = mtime, hl_ids[path]
+                        if hl_seen[path] ~= mtime or type(hl_ids[path]) ~= "table" then
+                            local items, ids = {}, {}
                             for _, q in ipairs(f.quotes or {}) do
                                 items[#items + 1] = {
                                     id = sha1(table.concat({ id, q.datetime or "", anchor(q), q.text }, "|")):sub(1, 20),
                                     text = q.text, note = q.note, chapter = q.chapter, page = q.pageno, at = q.datetime,
                                 }
+                                ids[#ids + 1] = items[#items].id
                             end
-                            highlights[#highlights + 1] = { b = id, items = items }
+                            if hl_seen[path] ~= mtime then
+                                highlights[#highlights + 1] = { b = id, items = items, gone = quotesGone(hl_ids[path], f.copy, ids) }
+                            end
+                            ids_now[path] = { c = f.copy, ids = table.concat(ids, " ") }
                         end
                     end
                 end
             end
         end
     end
-    return rows, marks, highlights, hl_now
+    return rows, marks, highlights, hl_now, ids_now, paths
+end
+
+-- «Прочитано» set or taken off on another device of the card, for the files that are here:
+-- { path, done, day }. KOReader itself writes it into the books (polka_done).
+function Sync.doneHere(list, by_path, paths)
+    local where, out = {}, {}
+    local function at(path, id)
+        where[id] = where[id] or {}
+        where[id][path] = true
+    end
+    for path, f in pairs(by_path) do if f.md5 then at(path, f.md5) end end
+    for path, id in pairs(paths) do at(path, id) end
+    for _, r in ipairs(type(list) == "table" and list or {}) do
+        local day = type(r) == "table" and str(r.finished)
+        if type(r) == "table" and type(r.id) == "string" and (not day or day == "" or day:match("^%d%d%d%d%-%d%d%-%d%d$")) then
+            for path in pairs(where[r.id] or {}) do
+                out[#out + 1] = { path = path, done = day and true or false, day = day ~= "" and day or nil }
+            end
+        end
+    end
+    return out
 end
 
 -- The card's goal for the year, when it was changed later on the iPhone or the site.
@@ -627,7 +668,8 @@ local function posts(ctx)
         for _, q in ipairs(g.items) do
             bytes = bytes + 120 + #q.text + #(q.note or "") + #(q.chapter or "")
         end
-        add("highlights", { b = g.b, items = list(g.items) }, bytes)
+        for _, id in ipairs(g.gone or {}) do bytes = bytes + #id + 3 end
+        add("highlights", { b = g.b, items = list(g.items), gone = g.gone and list(g.gone) }, bytes)
     end
     for _, p in ipairs(out) do
         for _, k in ipairs({ "stat_books", "progress", "sessions", "highlights" }) do
@@ -664,8 +706,9 @@ local function collect(state, root, full)
     local lib, lib_hash = Sync.library(files)
     local stats_from = full and 0 or tonumber(state:readSetting("stats_from")) or 0
     local sessions, stat_books, next_from = Sync.sessions(stats_from)
-    local progress_rows, marks, highlights, hl_now = Sync.history(by_path,
-        full and {} or (state:readSetting("prog") or {}), full and {} or (state:readSetting("hl") or {}))
+    local progress_rows, marks, highlights, hl_now, hl_ids, paths = Sync.history(by_path,
+        full and {} or (state:readSetting("prog") or {}), full and {} or (state:readSetting("hl") or {}),
+        full and {} or (state:readSetting("hl_ids") or {}))
     local nq, newest = 0, 0
     for _, g in ipairs(highlights) do nq = nq + #g.items end
     for _, s in ipairs(sessions) do if s.s > newest then newest = s.s end end
@@ -673,7 +716,8 @@ local function collect(state, root, full)
         by_path = by_path, by_id = by_id, md5_cache = md5_cache,
         lib = lib, lib_hash = lib_hash, send_list = full or lib_hash ~= state:readSetting("books_hash"),
         sessions = sessions, stat_books = stat_books, next_from = next_from, newest = newest,
-        progress = progress_rows, marks = marks, highlights = highlights, hl_now = hl_now, quotes = nq,
+        progress = progress_rows, marks = marks, highlights = highlights, hl_now = hl_now, hl_ids = hl_ids,
+        paths = paths, quotes = nq,
     }
 end
 
@@ -749,6 +793,9 @@ function Sync.run(cfg)
         positions = #places > 0 and list(places) or nil,
         marks = #marks > 0 and list(marks) or nil,
         marks_since = tonumber(state:readSetting("marks_since")) or 0,
+        -- Empty, and sent all the same: then the answer names the books finished on other devices.
+        -- (What was set or taken off here goes with the progress of the book.)
+        done = not cfg.light and list({}) or nil,
     })
     if not hello then
         -- nothing is lost: the places, the covers and the data wait for the next sync
@@ -859,6 +906,7 @@ function Sync.run(cfg)
         or (sent_max > 0 and (tonumber(hello.sessions_max) or 0) < sent_max)
     if full then logger.info("Polka web: the site does not have all our data, sending everything") end
     local ctx = collect(state, root, full)
+    result.done = Sync.doneHere(hello.done, ctx.by_path, ctx.paths)
     local list_posts = posts(ctx)
     local done_text
     if ctx.quotes > 0 then
@@ -876,6 +924,7 @@ function Sync.run(cfg)
         state:saveSetting("stats_from", ctx.next_from)
         state:saveSetting("sent_max", math.max(sent_max, ctx.newest))
         state:saveSetting("hl", ctx.hl_now)
+        state:saveSetting("hl_ids", ctx.hl_ids)
         state:saveSetting("prog", ctx.marks)
         state:flush()
     end

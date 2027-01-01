@@ -3,6 +3,9 @@ package.path = './polka.koplugin/?.lua;' .. package.path
 for _, n in ipairs{'polka_device','device','ffi/util','libs/libkoreader-lfs','logger','polka_websync','ui/uimanager','docsettings'} do
     package.loaded[n] = {}
 end
+local strips = {}
+package.loaded.polka_strip = {show=function(_, o) strips[#strips+1] = o.text .. " | " .. o.button end, drop=function() end}
+package.loaded.polka_device.fromName = function(kind) return kind == "ybx" and "Яндекс Книг" or "?" end
 local data, online, request, completed, sent = {}, true, nil, nil, 0
 local id = string.rep("a",32)
 package.loaded.datastorage = {getSettingsDir=function() return "/unused" end}
@@ -42,6 +45,7 @@ start();assert(not request)
 Places.merge({ybx_books={id}})
 start();assert(request.ybx_open==id and not request.positions);reply(.6)
 assert(pct==.6 and not Places.record(ui) and not Places.outgoing(id))
+assert(#strips==1 and strips[1]=="Продолжили с Яндекс Книг | Вернуться", strips[1]) -- and it says where the place is from
 Web.onSuspend();Web.sendBeforeSleep(ui);assert(sent==0)
 online=false;Web.onResume();online=true
 data.declined={}

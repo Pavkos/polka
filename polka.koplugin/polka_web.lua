@@ -454,6 +454,7 @@ local function remember(last)
         last.goal_updated = true
     end
     if require("polka_marks").adopt(last.marks) then G_reader_settings:flush() end
+    pcall(function() last.done_here = require("polka_done").adopt(last.done) end)
     pcall(function() require("polka_places").merge(last) end)
     if last.shared_updated then require("polka_shared").invalidate() end
 end
@@ -475,13 +476,13 @@ local function finished()
     if last.ok then Web.last_ok = last.at end
     if remember(last) then return end
     if last.light then
-        -- The book was open all along. If another reader got further in it meanwhile
-        -- (and nobody turned a page here since), offer to go there right away.
+        -- The book was open all along. If it was read on another device meanwhile (and nobody
+        -- turned a page here since), it goes on from there, as when a book is opened.
         local ui = readerUI()
         if ui and last.ok then
             pcall(function()
                 local UI = require("polka_ui")
-                UI.safely(require("polka_places").offer, ui)
+                UI.safely(require("polka_places").resume, ui)
             end)
         end
     end
@@ -501,7 +502,7 @@ local function finished()
             refreshed = true
         end
     end
-    if (last.shared_updated or last.goal_updated) and not refreshed then
+    if (last.shared_updated or last.goal_updated or (last.done_here or 0) > 0) and not refreshed then
         local Shell = package.loaded["polka_shell"]
         local shell = Shell and Shell.current
         if shell and shell.shown then shell:refresh("ui"); refreshed = true end

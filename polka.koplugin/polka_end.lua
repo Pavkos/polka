@@ -186,6 +186,7 @@ end
 function End:mark()
     local ui = self.ui
     ui.status:markBook(true)
+    ui._polka_unmarked = nil
     self.marked = true
     Books:invalidate(self.path)
 end
@@ -197,6 +198,7 @@ function End:unmark()
     summary.modified = self.before.modified or os.date("%Y-%m-%d")
     ui.doc_settings:saveSetting("summary", summary)
     BookList.setBookInfoCacheProperty(self.path, "status", summary.status)
+    ui._polka_unmarked = true -- a hand took it off: closing the book here does not put it back
     self.marked = false
     Books:invalidate(self.path)
 end
