@@ -51,8 +51,8 @@ K.settings = { polka_root = '/books' }
 K.install{}
 local paired = true
 package.loaded.polka_web = { configured = function() return paired end, online = function() return true end, card = function() return 2 end, tap = function() end, host = function() return 'polka.example.org' end, server = function() return 'https://polka.example.org' end,
-    summary = function() return 'Не получилось вчера в 05:03: нет связи с сайтом · данные от 31 дек в 23:10' end, koreader = function() return '2026.07' end, VERSION = '1.18.0', cfg = {} }
-package.loaded.polka_update = { available = function() end, current = function() return '1.18.0' end, short = function(v) return (v:gsub('%.0$', '')) end, hint = 'Проверено сегодня' }
+    summary = function() return 'Не получилось вчера в 05:03: нет связи с сайтом · данные от 31 дек в 23:10' end, koreader = function() return '2026.07' end, VERSION = '1.18.1', cfg = {} }
+package.loaded.polka_update = { available = function() end, current = function() return '1.18.1' end, short = function(v) return (v:gsub('%.0$', '')) end, hint = 'Проверено сегодня' }
 package.loaded.polka_launcher = { possible = function() return true end, installed = function() return false end }
 package.loaded.polka_wifi = {}
 package.loaded.version = { getShortVersion = function() return 'v2026.07' end }
