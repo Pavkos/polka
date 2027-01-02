@@ -535,7 +535,7 @@ Books.ARTICLE_SORTS = {
     { id = "added", label = "Сначала новые" },
     { id = "recent", label = "Недавние" },
     { id = "title", label = "Название" },
-    { id = "author", label = "Сайт" },
+    { id = "author", label = "Издание" },
     { id = "progress", label = "Прогресс" },
 }
 
