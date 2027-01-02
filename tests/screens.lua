@@ -149,6 +149,11 @@ for _, s in ipairs(SCREENS) do
         shell:openLibrary{ shelf = '*', articles = false }
         words = look('library', true)
         check(words:find('Книги · 19', 1, true) and words:find('Статьи · 3', 1, true), name .. ': ' .. words)
+        -- names under the covers stand in rows, whatever is over them: a line, «ПРОЧИТАНО» or nothing
+        local lines, n = {}, 0
+        for _, t in ipairs((texts(shell))) do if books_of[t.text] and t.size == math.ceil(15.5 * scale) and t.face:find('Sans-Regular', 1, true) then lines[t.y] = (lines[t.y] or 0) + 1 end end
+        for _ in pairs(lines) do n = n + 1 end
+        check(n == (W > H and 1 or 2), name .. ': the names stand in rows: ' .. n)
         for _ = 1, 3 do shell:_swipe{ direction = 'west' } end
         look('library, a later page', true)
         shell:openLibrary{ shelf = '*', articles = false, sort = 'added', filter = 'complete' }

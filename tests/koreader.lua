@@ -350,7 +350,7 @@ end
 function K.draw(widget, x, y)
     local out = {}
     local bb = setmetatable({
-        note = function(w, tx, ty, tw, th) if w.text ~= '' then out[#out + 1] = { text = w.text, x = tx, y = ty, w = tw, h = th, cut = w.cut, size = w.face.size, lines = w.lines or 1 } end end,
+        note = function(w, tx, ty, tw, th) if w.text ~= '' then out[#out + 1] = { text = w.text, x = tx, y = ty, w = tw, h = th, cut = w.cut, size = w.face.size, face = w.face.name, lines = w.lines or 1 } end end,
         back = function() end,
         getWidth = function() return K.w end, getHeight = function() return K.h end,
     }, { __index = function() return function() end end })

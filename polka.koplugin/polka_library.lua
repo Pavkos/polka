@@ -8,6 +8,7 @@ the shelf and the rarer filters are on one page of their own («Недавние
 Swipes left and right, or the arrows, turn the pages.
 ]]
 
+local Geom = require("ui/geometry")
 local HorizontalGroup = require("ui/widget/horizontalgroup")
 local UIManager = require("ui/uimanager")
 local VerticalGroup = require("ui/widget/verticalgroup")
@@ -179,9 +180,10 @@ function Library.cell(shell, rec, w, cover_w, cover_h, remote)
     elseif percent and percent > 0 then
         mark = UI.bar(fw, UI.px(4), percent)
     end
-    mark = UI.FrameContainer:new{ bordersize = 0, padding = 0, margin = 0, width = w, height = mark_h, mark or UI.vgap(mark_h) }
+    -- (as high with a line, with a word and with nothing: the names stand in one row)
+    mark = UI.OverlapGroup:new{ dimen = Geom:new{ w = w, h = mark_h }, mark or UI.vgap(mark_h) }
     local cell = VerticalGroup:new{ align = "left",
-        UI.left(w, UI.FrameContainer:new{ bordersize = 0, padding = 0, margin = 0, width = fw, height = cover_h, Covers.widget(rec, fw, cover_h) }),
+        UI.left(w, Covers.widget(rec, fw, cover_h)),
         UI.vgap(UI.px(5)), mark, UI.vgap(UI.px(2)),
         UI.text{ text = rec.title or rec.name, size = 15.5, max_width = w } }
     return UI.tap(cell, function() shell:openBook(rec.path) end, function() shell:bookActions(rec) end)
