@@ -731,7 +731,14 @@ function Books:finished()
         return a.order < b.order -- same day: the one opened last first
     end)
     self._fin_list, self._fin_gen = out, self.generation
+    self._warmed = true
     return out
+end
+
+-- Whether the sidecars of the whole history were read in this session. Reading them takes a second or so on
+-- a reader with a hundred books behind it: too long to wait for at the start (polka_totals, polka_shell).
+function Books:warmed()
+    return self._warmed or #(self.hist or {}) <= 4
 end
 
 -- How many books were marked as read this year.
@@ -755,7 +762,9 @@ function Books:warmFinished(count)
         self:finishInfo(hist[i])
     end
     self._warm_pos = last + 1
-    return self._warm_pos <= #hist
+    if self._warm_pos <= #hist then return true end
+    self._warmed = true
+    return false
 end
 
 -- Statistics for one book (reading time and pages from the statistics plugin).

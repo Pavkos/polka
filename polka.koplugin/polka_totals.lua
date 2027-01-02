@@ -79,16 +79,48 @@ function Totals.ofReader()
              goal = Totals.goal(), stats = s }
 end
 
---- The card's numbers, or nil: no card, or nothing has come from it yet.
-function Totals.card()
+--- The card's numbers, or nil: no card, or nothing has come from it yet. `quick`: without the books
+-- finished here since the last sync.
+function Totals.card(quick)
     local snapshot = Shared.load()
     if not snapshot or type(snapshot.days) ~= "table" or #snapshot.days == 0 then return nil end
-    return Totals.ofCard(snapshot, Stats.since(snapshot.time), Books:finished(), os.date("%Y-%m-%d"))
+    return Totals.ofCard(snapshot, Stats.since(snapshot.time), quick and {} or Books:finished(), os.date("%Y-%m-%d"))
+end
+
+-- The numbers of this reader as they were counted last, made right for today: at the start of a session
+-- they are shown until the exact ones are counted in idle time (polka_shell).
+local KEY = "polka_numbers" -- { day, today, streak, finished }
+
+local function last()
+    local s = G_reader_settings:readSetting(KEY)
+    if type(s) ~= "table" or type(s.day) ~= "string" then return nil end
+    local day = os.date("%Y-%m-%d")
+    local t = { today = tonumber(s.today) or 0, streak = tonumber(s.streak) or 0, finished = tonumber(s.finished) or 0, goal = Totals.goal() }
+    if s.day ~= day then
+        if t.today < MIN or dayAfter(s.day) ~= day then t.streak = 0 end -- a day without reading in between
+        if s.day:sub(1, 4) ~= day:sub(1, 4) then t.finished = 0 end
+        t.today = 0
+    end
+    return t
+end
+
+local function keep(t)
+    local s = G_reader_settings:readSetting(KEY)
+    local day = os.date("%Y-%m-%d")
+    if type(s) == "table" and s.day == day and s.today == t.today and s.streak == t.streak and s.finished == t.finished then return end
+    G_reader_settings:saveSetting(KEY, { day = day, today = t.today, streak = t.streak, finished = t.finished })
 end
 
 --- What «Главная» shows: the card's numbers when there is a card.
 function Totals.now()
-    return Totals.card() or Totals.ofReader()
+    local ready = Books:warmed()
+    local t = Totals.card(not ready)
+    if t then return t end
+    t = not ready and last()
+    if t then return t end
+    t = Totals.ofReader()
+    keep(t)
+    return t
 end
 
 --- { week, month, best, best_day } of a list of days.

@@ -101,6 +101,12 @@ local function empty(shell, cw)
     }
 end
 
+--- Whether the three numbers on the screen are not the ones they should be by now.
+function Home.outdated()
+    local s, t = Home.shown, Totals.now()
+    return s ~= nil and (s[1] ~= t.today or s[2] ~= t.streak or s[3] ~= t.finished)
+end
+
 --- «8 мин сегодня | 27 дней подряд | 1 из 24 книг за год»
 function Home.numbers(shell, cw, t)
     return UI.numbers(cw, {
@@ -149,7 +155,9 @@ function Home.build(shell, W, H)
         add(UI.vgap(UI.px(16)))
     end
     add(UI.vgap(UI.px(13)))
-    add(Home.numbers(shell, cw, Totals.now()), true)
+    local totals = Totals.now()
+    Home.shown = { totals.today, totals.streak, totals.finished }
+    add(Home.numbers(shell, cw, totals), true)
 
     -- the articles: as many as there is room for
     local unread = Books:unreadArticles(3)

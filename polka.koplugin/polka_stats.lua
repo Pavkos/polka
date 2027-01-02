@@ -31,6 +31,7 @@ local MIN_SECS = 60 -- a day "counts" after one minute of reading
 --   books   = { [id_book] = { md5, pages, lang, secs, read_pages, highlights, notes } },
 -- }
 local cache = nil
+local since_mark, since_days -- the same for Stats.since
 
 local function dbPath()
     return DataStorage:getSettingsDir() .. "/statistics.sqlite3"
@@ -41,7 +42,7 @@ function Stats.available()
 end
 
 function Stats.reset()
-    cache = nil
+    cache, since_mark = nil, nil
 end
 
 -- Seconds east of UTC for the current local time (summer time included).
@@ -157,10 +158,22 @@ function Stats.compute()
     return res
 end
 
+-- The state of the database on the disk: it is asked again only when that has changed.
+local function fileMark()
+    local parts = {}
+    for i, name in ipairs{ dbPath(), dbPath() .. "-wal" } do
+        local a = lfs.attributes(name)
+        parts[i] = a and (tostring(a.modification) .. "." .. tostring(a.size)) or "-"
+    end
+    return table.concat(parts, ":")
+end
+
 --- Seconds read on this reader after `t`, by the day they were read on ("YYYY-MM-DD").
 function Stats.since(t)
     local out = {}
     if not Stats.available() then return out end
+    local mark = tostring(t) .. "|" .. fileMark()
+    if since_mark == mark then return since_days end
     local ok, err = pcall(function()
         local conn = require("lua-ljsqlite3/init").open(dbPath(), "ro")
         local ok_q, res, n = pcall(conn.exec, conn, string.format(
@@ -172,7 +185,11 @@ function Stats.since(t)
             out[day] = (out[day] or 0) + (tonumber(res[2][i]) or 0)
         end
     end)
-    if not ok then logger.warn("Polka: statistics since the sync:", err) end
+    if not ok then
+        logger.warn("Polka: statistics since the sync:", err)
+    else
+        since_mark, since_days = mark, out
+    end
     return out
 end
 

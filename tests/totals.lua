@@ -3,8 +3,10 @@
 package.path = './polka.koplugin/?.lua;' .. package.path
 local checks = 0
 local function check(ok, label) checks = checks + 1; assert(ok, label) end
-G_reader_settings = { readSetting = function() return nil end }
-package.loaded.polka_books = { finished = function() return {} end, finishedThisYear = function() return 3 end }
+local settings, saved, warm = {}, 0, true
+G_reader_settings = { readSetting = function(_, k) return settings[k] end, saveSetting = function(_, k, v) settings[k] = v; saved = saved + 1 end }
+local asked = 0
+package.loaded.polka_books = { finished = function() asked = asked + 1; return {} end, finishedThisYear = function() asked = asked + 1; return 3 end, warmed = function() return warm end }
 local snapshot
 package.loaded.polka_shared = { load = function() return snapshot end }
 local since = {}
@@ -65,4 +67,34 @@ snapshot = card({ { date = today, seconds = 60 } }, { streak = 1, finished = 2 }
 since = { [today] = 60 }
 t = Totals.now()
 check(t.card and t.today == 120 and t.finished == 2 and t.goal == 24, 'with a card: the card')
+
+-- The start of a session: «Главная» does not wait for the whole history
+warm, asked = false, 0
+t = Totals.now()
+check(t.card and t.today == 120 and t.finished == 2 and asked == 0, 'with a card: its numbers at once, the history is not read')
+snapshot = nil
+settings = { polka_numbers = { day = today, today = 300, streak = 5, finished = 4 } }
+t = Totals.now()
+check(t.today == 300 and t.streak == 5 and t.finished == 4 and asked == 0, 'without one: the last numbers of this reader')
+local function before(days) return os.date('%Y-%m-%d', os.time() - days * 86400) end
+settings = { polka_numbers = { day = before(1), today = 300, streak = 5, finished = 4 } }
+t = Totals.now()
+check(t.today == 0 and t.streak == 5, 'yesterday\'s: nothing read today yet, the days on end hold')
+check(t.finished == (before(1):sub(1, 4) == today:sub(1, 4) and 4 or 0), 'the books of this year only')
+settings = { polka_numbers = { day = before(1), today = 20, streak = 5, finished = 4 } }
+check(Totals.now().streak == 0, 'yesterday without a minute of reading: they are broken')
+settings = { polka_numbers = { day = before(3), today = 900, streak = 5, finished = 4 } }
+check(Totals.now().streak == 0, 'three days ago: too')
+settings = { polka_numbers = { day = '2019-05-05', today = 900, streak = 5, finished = 4 } }
+check(Totals.now().finished == 0, 'another year begins with no books')
+for _, bad in ipairs{ 'x', { day = 5 }, {} } do
+    settings = { polka_numbers = bad }
+    check(Totals.now().finished == 3, 'nothing kept yet, or something strange: counted')
+end
+-- counted in idle time: the exact numbers, kept for the next start
+warm, settings, saved = true, {}, 0
+t = Totals.now()
+check(t.streak == 5 and t.finished == 3 and settings.polka_numbers.finished == 3 and settings.polka_numbers.day == today and saved == 1, 'the exact ones are kept')
+Totals.now()
+check(saved == 1, 'once, while they stay the same')
 print('totals: ' .. checks .. ' checks passed')

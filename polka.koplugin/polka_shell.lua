@@ -291,8 +291,8 @@ function Shell:onShow()
     return true
 end
 
--- Reads finished books' sidecars a few at a time while nothing else happens,
--- so the statistics screen opens without that wait.
+-- Reads finished books' sidecars a few at a time while nothing else happens, so the statistics
+-- open without that wait. «Главная» shows the numbers of the last time till then.
 function Shell:scheduleWarmup()
     self:cancelWarmup()
     local step
@@ -305,6 +305,8 @@ function Shell:scheduleWarmup()
         elseif more then
             self._warm = step
             UIManager:scheduleIn(0.25, step)
+        elseif self.tab == "home" and not self.page then
+            guard("numbers", function() if Home.outdated() then self:refresh("ui") end end)
         end
     end
     self._warm = step
