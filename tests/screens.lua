@@ -146,6 +146,8 @@ for _, s in ipairs(SCREENS) do
         local words = look('home', true)
         check(words:find('Отцы и дети', 1, true) and words:find('Читать', 1, true), name .. ': the book being read: ' .. words)
         check(words:find('Новая', 1, true), name .. ': and the one that has just come: ' .. words)
+        local panel = shell:_swipe{ direction = 'south', pos = { x = W / 2, y = 10 } }
+        check(type(panel) == 'table' and panel.name == 'polka_panel' and panel.shell == shell, name .. ': a swipe from the top brings the light')
         shell:openLibrary{ shelf = '*', articles = false }
         words = look('library', true)
         check(words:find('Книги · 19', 1, true) and words:find('Статьи · 3', 1, true), name .. ': ' .. words)

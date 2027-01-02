@@ -6,16 +6,19 @@ Polka: reading like on a classic Kindle.
   "42%" on the right. A tap on the left part cycles
   chapter time → book time → page → nothing.
 * A tap on the top of the page opens Polka's Kindle toolbar instead of
-  KOReader's menus; a tap on the bottom simply turns the page.
+  KOReader's menus; a tap on the bottom simply turns the page. A swipe down
+  from the top opens the quick panel with the light (polka_panel), a swipe up
+  from the bottom the same toolbar.
 * The «Aa» panel (polka_aa) changes font, boldness, size, spacing, margins
   and alignment in a few taps.
+* A page nobody has changed yet is set as on a Kindle (see LOOK).
 * The screen flashes like a Kindle's: when a chapter starts (and on
   pictures), not every 6 pages — unless the user picked a rate.
 
 Everything is done by patching *instances* of the current book's modules
 (footer, menu, bottom menu, gestures): KOReader's classes and settings stay
 untouched, and switching the mode off restores the stock behaviour at once.
-Swiping down from the top still opens KOReader's own menu.
+KOReader's own menu is behind the last line of the quick panel.
 ]]
 
 local Blitbuffer = require("ffi/blitbuffer")
@@ -38,6 +41,17 @@ Reader.__index = Reader
 Reader.FOOTER_MODES = { "chapter", "book", "page", "none" }
 
 local FOOTER_FONT_SIZE = 12
+
+-- The page of a book until its reader changes it. Measured on pages of the Kindle's own reader
+-- (600 and 1236 px wide, Bookerly): the text keeps 6.5 % of the width from each side, which is 40
+-- of these units; the lines are 1.46 to 1.6 of the letter's size apart, and since the letters of Bookerly
+-- are 1.32 of it high, that is 117 %; the spaces are as wide as the font has them. KOReader itself begins with
+-- margins of 10, with 100 %, and with spaces of 95 % that may shrink to 75 %.
+-- `part`: a part of a word at the end or the start of a line has three letters at least. With two, as KOReader
+-- has it for Russian, every other line of a narrow page ends with a hyphen («ко-гда», «ру-мянцем»).
+Reader.LOOK = { spacing = 117, margins = { 40, 40, 16 }, words = { 100, 90 }, part = 3 }
+-- What stood there before without anyone asking for it: KOReader's own margins, and «Обычно» of Polka up to 1.17.
+local MARGINS_BEFORE = { { 10, 15, 15 }, { 30, 22, 12 } }
 
 -- KOReader's style tweak "Ignore publisher font families" (see setFont).
 local FONT_TWEAK = "font_family_all_inherit"
@@ -83,10 +97,12 @@ function Reader:attach(runtime)
         self:applyNewBookDefaults()
     end
     self:patchFooter()
+    self:patchFlipping()
     self:patchTaps()
     self:patchSelection()
     self:applyRefresh()
     if runtime then
+        self:setWordParts(Reader.LOOK.part)
         self:relayout()
     end
 end
@@ -96,6 +112,7 @@ function Reader:detach()
     self.active = false
     self:closeOverlays()
     self:restoreRefresh()
+    self:setWordParts(0)
     local footer = self.footer
     self:restorePatches()
     if footer then
@@ -128,6 +145,10 @@ function Reader:closeOverlays()
         local panel = self.selection
         self.selection = nil
         if panel.dismiss then panel.dismiss() else UIManager:close(panel) end
+    end
+    if self.panel then
+        if self.panel[1] then UIManager:close(self.panel) end -- (closed by itself meanwhile: nothing in it)
+        self.panel = nil
     end
     if self.toolbar then
         UIManager:close(self.toolbar)
@@ -285,8 +306,9 @@ function Reader:patchFooter()
     end
 end
 
+-- Dark and a little bold, as the Kindle's: grey letters of this size are hard to read on paper.
 function Reader:footerFace()
-    return UI.face("sans", FOOTER_FONT_SIZE)
+    return UI.face("sans_bold", FOOTER_FONT_SIZE)
 end
 
 function Reader:footerTextHeight()
@@ -435,9 +457,9 @@ function Reader:_paintFooter(bb, x, y)
     local left, right = self:footerTexts(mode)
     local ml, mr = self:footerMargins()
     local face = self:footerFace()
-    local rw = TextWidget:new{ text = right, face = face, fgcolor = UI.C.text2 }
+    local rw = TextWidget:new{ text = right, face = face, fgcolor = UI.C.ink }
     local rsize = rw:getSize()
-    local lw = TextWidget:new{ text = left, face = face, fgcolor = UI.C.text2,
+    local lw = TextWidget:new{ text = left, face = face, fgcolor = UI.C.ink,
                                max_width = math.max(UI.px(40), region.w - ml - mr - rsize.w - UI.px(24)) }
     local pad_top = self:footerPads()
     lw:paintTo(bb, x + ml, top + pad_top)
@@ -478,17 +500,41 @@ function Reader:onFooterTap(ges)
     return true
 end
 
+-- After a change of the letters KOReader lays the book out again in the background and shows how that
+-- goes with an icon over the first line of the page. It works the same without it.
+function Reader:patchFlipping()
+    local flipping = self.ui.view and self.ui.view.flipping
+    if not flipping or not flipping.getRollingRenderingStateIconWidget then return end
+    self:patch(flipping, "getRollingRenderingStateIconWidget", function() return nil end)
+    local region = flipping.getRefreshRegion
+    self:patch(flipping, "getRefreshRegion", function(this)
+        return region(this) or Geom:new{ x = 0, y = 0, w = 1, h = 1 } -- (nothing was drawn: nor is the page drawn anew)
+    end)
+end
+
 -- Taps --------------------------------------------------------------------------
 
 function Reader:patchTaps()
     local me = self
-    -- Top of the page: the Kindle toolbar. (Swipe down still opens KOReader's menu.)
+    -- Top of the page: the Kindle toolbar; a swipe down from there, the quick panel.
     self:patch(self.ui.menu, "onTapShowMenu", function()
         UI.safely(function() me:openToolbar() end)
         return true
     end)
-    -- Bottom of the page: no menu, the tap falls through to the page turn zones.
+    self:patch(self.ui.menu, "onSwipeShowMenu", function(this, ges)
+        if not (ges and ges.direction == "south") then return end
+        this.ui:handleEvent(Event:new("HandledAsSwipe")) -- as KOReader does: no scrolling made on the way counts
+        UI.safely(function() me:openPanel() end)
+        return true
+    end)
+    -- Bottom of the page: no menu, the tap falls through to the page turn zones; a swipe up opens the toolbar.
     self:patch(self.ui.config, "onTapShowConfigMenu", function() return nil end)
+    self:patch(self.ui.config, "onSwipeShowConfigMenu", function(this, ges)
+        if not (ges and ges.direction == "north") then return end
+        this.ui:handleEvent(Event:new("HandledAsSwipe"))
+        UI.safely(function() me:openToolbar() end)
+        return true
+    end)
     self:patchGestures()
 end
 
@@ -515,6 +561,11 @@ function Reader:openToolbar()
     local Toolbar = require("polka_toolbar")
     self.toolbar = Toolbar:new{ reader = self }
     UIManager:show(self.toolbar)
+end
+
+function Reader:openPanel()
+    self:closeOverlays()
+    self.panel = require("polka_panel").show{ reader = self }
 end
 
 function Reader:openAa()
@@ -548,26 +599,109 @@ function Reader.saveTextPref(key, value)
     G_reader_settings:saveSetting("polka_text", t)
 end
 
+-- Nobody has set this in KOReader as the default for every book.
+local function untouched(key)
+    return G_reader_settings:readSetting(key) == nil
+end
+
+local function sameMargins(m, h, t, b)
+    return m[1] == h and m[2] == t and m[3] == b
+end
+
+local function marginsBefore(h, t, b)
+    for _, m in ipairs(MARGINS_BEFORE) do
+        if sameMargins(m, h, t, b) then return true end
+    end
+    return false
+end
+
+-- «Обычный» chosen in an older Polka means what it means now (once).
+local function renewPrefs()
+    local t = Reader.textPrefs()
+    if t.look or next(t) == nil then return end
+    if t.spacing == 100 then t.spacing = nil end
+    if type(t.margins) == "table" and marginsBefore(t.margins[1], t.margins[2], t.margins[3]) then t.margins = nil end
+    t.look = 1
+    G_reader_settings:saveSetting("polka_text", t)
+end
+
+local function saveMargins(ds, h, t, b)
+    ds:saveSetting("copt_h_page_margins", { h, h })
+    ds:saveSetting("copt_t_page_margin", t)
+    ds:saveSetting("copt_b_page_margin", b)
+    ds:saveSetting("copt_sync_t_b_page_margins", 0)
+end
+
+-- A book opened before with nothing changed in it since gets the page of LOOK too, once. Whatever its reader
+-- chose stays: a book counts as unchanged only with the exact numbers it had by itself.
+function Reader.renewBook(ds)
+    if ds:has("polka_look") then return false end
+    local m = ds:readSetting("copt_h_page_margins")
+    local spacing = ds:readSetting("copt_line_spacing")
+    if type(m) ~= "table" or m[1] ~= m[2] or spacing ~= 100
+        or not marginsBefore(m[1], ds:readSetting("copt_t_page_margin"), ds:readSetting("copt_b_page_margin")) then
+        return false
+    end
+    local look = Reader.LOOK
+    ds:saveSetting("copt_line_spacing", look.spacing)
+    saveMargins(ds, look.margins[1], look.margins[2], look.margins[3])
+    local words = ds:readSetting("copt_word_spacing")
+    if words == nil or (type(words) == "table" and words[1] == 95 and words[2] == 75) then
+        ds:saveSetting("copt_word_spacing", { look.words[1], look.words[2] })
+    end
+    ds:saveSetting("polka_look", 1)
+    return true
+end
+
+-- How short a part of a word may be (0: as the language has it). KOReader keeps this for all books at once; here it
+-- is told to the open one only, and not when its owner has chosen a number.
+function Reader:setWordParts(n)
+    local doc = self.ui.rolling and self.ui.document
+    if not doc or not doc.setHyphLeftHyphenMin or not doc.setHyphRightHyphenMin then return end
+    if not untouched("hyph_left_hyphen_min") or not untouched("hyph_right_hyphen_min") then return end
+    doc:setHyphLeftHyphenMin(n)
+    doc:setHyphRightHyphenMin(n)
+end
+
+-- KOReader has read the settings of the book and has not laid it out yet.
+function Reader:onReadSettings()
+    if self.active then self:setWordParts(Reader.LOOK.part) end
+end
+
+-- The Kindle's own letters, where they are (and KOReader was not given others for every book).
+function Reader:kindleFont()
+    if not untouched("cre_font") then return end
+    local ok, faces = pcall(self.fontChoices, self)
+    self._fonts = nil -- the language of this book is not known yet: the list is made again when it is asked for
+    for _, f in ipairs(ok and faces or {}) do
+        if f.name == "Bookerly" then return f.name end
+    end
+end
+
 -- Called before KOReader reads the book's settings: a book that was never
--- opened has none, so it starts with the text settings last chosen in «Aa».
+-- opened has none, so it starts with the text settings last chosen in «Aa»,
+-- and for what was never chosen with the page of a Kindle.
 function Reader:applyNewBookDefaults()
     local ds = self.ui.doc_settings
     if not ds or not self.ui.rolling then return end
+    renewPrefs()
     -- Cached title/author metadata (doc_props) does not mean the book was opened.
     for _, key in ipairs({ "last_xpointer", "font_face", "copt_font_size", "copt_h_page_margins" }) do
-        if ds:has(key) then return end -- opened before: the book keeps its own settings
+        if ds:has(key) then return Reader.renewBook(ds) end -- opened before: the book keeps its own settings
     end
-    local p = Reader.textPrefs()
-    if type(p.font) == "string" then ds:saveSetting("font_face", p.font) end
+    local p, look = Reader.textPrefs(), Reader.LOOK
+    local font = type(p.font) == "string" and p.font or self:kindleFont()
+    if font then ds:saveSetting("font_face", font) end
     if tonumber(p.size) then ds:saveSetting("copt_font_size", tonumber(p.size)) end
-    if tonumber(p.spacing) then ds:saveSetting("copt_line_spacing", tonumber(p.spacing)) end
+    local spacing = tonumber(p.spacing) or (untouched("copt_line_spacing") and look.spacing)
+    if spacing then ds:saveSetting("copt_line_spacing", spacing) end
+    if untouched("copt_word_spacing") then ds:saveSetting("copt_word_spacing", { look.words[1], look.words[2] }) end
     if type(p.margins) == "table" and tonumber(p.margins[1]) and tonumber(p.margins[2]) and tonumber(p.margins[3]) then
-        local h, t, b = tonumber(p.margins[1]), tonumber(p.margins[2]), tonumber(p.margins[3])
-        ds:saveSetting("copt_h_page_margins", { h, h })
-        ds:saveSetting("copt_t_page_margin", t)
-        ds:saveSetting("copt_b_page_margin", b)
-        ds:saveSetting("copt_sync_t_b_page_margins", 0)
+        saveMargins(ds, tonumber(p.margins[1]), tonumber(p.margins[2]), tonumber(p.margins[3]))
+    elseif untouched("copt_h_page_margins") and untouched("copt_t_page_margin") and untouched("copt_b_page_margin") then
+        saveMargins(ds, look.margins[1], look.margins[2], look.margins[3])
     end
+    ds:saveSetting("polka_look", 1)
     if tonumber(p.weight) then ds:saveSetting("copt_font_base_weight", tonumber(p.weight)) end
     local tweaks = {}
     if p.align == "left" then

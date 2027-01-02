@@ -5,7 +5,7 @@ Polka: the menu over an open book.
 Opens on a tap at the top of the page. Two panels over the page, which
 stays visible in between:
 
-  top     ‹ the book · search · KOReader's own menu
+  top     ‹ the book · search · the light (polka_panel)
           Оформление · Оглавление · Цитаты · Закладка
   bottom  ━━━━●────────   (a tap jumps there; the way back is over the bar then)
           «Осталось в главе: 2 мин» · «Стр. 45 из 320 · 14 %»
@@ -135,7 +135,7 @@ function Toolbar:topPanel(W)
     local actions = HorizontalGroup:new{
         align = "center",
         iconButton("search", function() self:search() end),
-        iconButton("tool", function() self:koreaderMenu() end),
+        iconButton("screen", function() self:light() end),
     }
     local room = cw - actions:getSize().w - UI.px(12)
     local back = UI.tap(UI.pad(HorizontalGroup:new{
@@ -322,8 +322,8 @@ function Toolbar:search()
     self:closeThen(function() self.ui.search:onShowFulltextSearchInput() end)
 end
 
-function Toolbar:koreaderMenu()
-    self:closeThen(function() self.ui.menu:onShowMenu() end)
+function Toolbar:light()
+    self:closeThen(function() self.reader:openPanel() end)
 end
 
 function Toolbar:toggleBookmark()

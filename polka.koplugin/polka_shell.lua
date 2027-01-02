@@ -544,6 +544,8 @@ function Shell:onPolkaSwipe(_, ges)
 end
 
 function Shell:_swipe(ges)
+    local Panel = require("polka_panel")
+    if Panel.asked(ges) then return Panel.show{ shell = self } end
     local dir = ges and ges.direction
     if dir ~= "west" and dir ~= "east" then return true end
     local delta = dir == "west" and 1 or -1

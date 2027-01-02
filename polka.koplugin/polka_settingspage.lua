@@ -111,11 +111,11 @@ end
 local function screenPage(shell, W, H)
     local rows = {}
     if Device:hasFrontlight() then
-        rows[1] = { title = "Подсветка", note = "Яркость и тёплый свет", cb = function()
+        rows[1] = { title = "Подсветка", note = "Открывается и свайпом вниз от верхнего края", cb = function()
             if Device.showLightDialog then
-                Device:showLightDialog()
+                Device:showLightDialog() -- a PocketBook has its own
             else
-                UIManager:broadcastEvent(Event:new("ShowFlDialog"))
+                require("polka_panel").show{ shell = shell }
             end
         end }
     end

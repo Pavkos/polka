@@ -32,16 +32,23 @@ local Aa = InputContainer:extend{
 
 -- KOReader font sizes behind Kindle-like steps.
 Aa.SIZES = { 14, 16, 18, 20, 22, 24, 27, 30, 34, 38 }
+-- «Обычный» and «Обычные» are those of a Kindle (see LOOK in polka_reader), and so are the wide margins.
 Aa.SPACING = {
-    { value = 85, icon = "spacing1", label = "Плотный" },
-    { value = 100, icon = "spacing2", label = "Обычный" },
-    { value = 118, icon = "spacing3", label = "Свободный" },
+    { value = 100, icon = "spacing1", label = "Плотный" },
+    { value = 117, icon = "spacing2", label = "Обычный" },
+    { value = 135, icon = "spacing3", label = "Свободный" },
 }
 -- Unscaled KOReader margins: side, top, bottom (the status line adds its own room).
 Aa.MARGINS = {
-    { h = 12, t = 12, b = 8, icon = "margins1", label = "Узкие" },
-    { h = 30, t = 22, b = 12, icon = "margins2", label = "Обычные" },
-    { h = 55, t = 32, b = 16, icon = "margins3", label = "Широкие" },
+    { h = 20, t = 20, b = 10, icon = "margins1", label = "Узкие" },
+    { h = 40, t = 40, b = 16, icon = "margins2", label = "Обычные" },
+    { h = 64, t = 48, b = 18, icon = "margins3", label = "Широкие" },
+}
+-- Letters, lines and margins at once: the size, and which of the above.
+Aa.LAYOUTS = {
+    { label = "Плотно", size = 18, spacing = 1, margins = 1 },
+    { label = "Обычно", size = 22, spacing = 2, margins = 2 },
+    { label = "Крупно", size = 28, spacing = 2, margins = 2 },
 }
 Aa.FONTS_SHOWN = 6
 
@@ -304,25 +311,28 @@ function Aa:build()
     add(size_row)
     add(UI.vgap(UI.px(10)))
 
-    local spacing = reader:lineSpacing()
-    local h_margin = reader:margins()
-    local nearest_margin, best = nil, math.huge
-    for _, m in ipairs(Aa.MARGINS) do
-        if math.abs(m.h - h_margin) < best then nearest_margin, best = m, math.abs(m.h - h_margin) end
+    -- The choice nearest to what the page has is marked, unless it is far from all of them.
+    local function nearest(list, key, now, far)
+        local found, best = nil, far
+        for _, o in ipairs(list) do
+            if math.abs(o[key] - now) < best then found, best = o, math.abs(o[key] - now) end
+        end
+        return found
     end
-    if best > 6 then nearest_margin = nil end
+    local spacing_now = nearest(Aa.SPACING, "value", reader:lineSpacing(), 9)
+    local margin_now = nearest(Aa.MARGINS, "h", (reader:margins()), 11)
     local spacing_group = VerticalGroup:new{
         align = "left",
         header("Интервал"),
         UI.vgap(UI.px(8)),
-        iconChoices(Aa.SPACING, function(o) return o.value == spacing end,
+        iconChoices(Aa.SPACING, function(o) return o == spacing_now end,
             function(o) self:apply(function() reader:setLineSpacing(o.value) end) end),
     }
     local margins_group = VerticalGroup:new{
         align = "left",
         header("Поля"),
         UI.vgap(UI.px(8)),
-        iconChoices(Aa.MARGINS, function(o) return o == nearest_margin end,
+        iconChoices(Aa.MARGINS, function(o) return o == margin_now end,
             function(o) self:apply(function() reader:setMargins(o.h, o.t, o.b) end) end),
     }
     add(UI.split(cw, spacing_group, margins_group))
@@ -377,10 +387,10 @@ function Aa:layouts()
     local size_now, spacing_now = reader:fontSize(), reader:lineSpacing()
     local h_now, t_now, b_now = reader:margins()
     local presets = {}
-    for i, label in ipairs({ "Плотно", "Обычно", "Крупно" }) do
-        local size, spacing, m = ({18,22,30})[i], Aa.SPACING[i].value, Aa.MARGINS[i]
+    for i, l in ipairs(Aa.LAYOUTS) do
+        local size, spacing, m = l.size, Aa.SPACING[l.spacing].value, Aa.MARGINS[l.margins]
         presets[i] = {
-            text = label,
+            text = l.label,
             on = size_now == size and spacing_now == spacing and h_now == m.h and t_now == m.t and b_now == m.b,
             callback = function()
                 self:apply(function()

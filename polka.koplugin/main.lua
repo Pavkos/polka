@@ -151,6 +151,10 @@ function Polka:hookHomeButton()
     end
 end
 
+function Polka:onReadSettings()
+    if self.reader then pcall(self.reader.onReadSettings, self.reader) end
+end
+
 function Polka:onReaderReady()
     if self.reader then self.reader:patchGestures() end
     pcall(function() require("polka_quiet").onReaderReady(self) end)
@@ -389,7 +393,7 @@ function Polka:addToMainMenu(menu_items)
                 },
                 {
                     text = "Чтение в Полке",
-                    help_text = "Внизу «Осталось в главе», по касанию сверху страницы — оглавление, цитаты, закладка и оформление. Свайп вниз от верхнего края по-прежнему открывает полное меню.",
+                    help_text = "Внизу «Осталось в главе», по касанию сверху страницы — оглавление, цитаты, закладка и оформление. Свайп вниз от верхнего края открывает подсветку и быстрые настройки, в них же последней строкой это меню.",
                     checked_func = function() return Reader.isOn() end,
                     callback = function()
                         local on = not Reader.isOn()

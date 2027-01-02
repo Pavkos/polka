@@ -50,11 +50,11 @@ aa.reader={fontSize=function()return 20 end,lineSpacing=function() return 100 en
  useClassicBookStyle=function(self)self.classic=true end}
 function aa:apply(fn)fn()end
 for i=1,4 do aa:layouts();local all=chips('Оформление текста');assert(#all==4 and not all[i].on);all[i].callback()
- if i<=3 then assert(aa.reader.size==({18,22,30})[i] and aa.reader.h==({12,30,55})[i]) end
+ if i<=3 then assert(aa.reader.size==({18,22,28})[i] and aa.reader.h==({20,40,40})[i] and (aa.reader.space or 100)==({100,117,117})[i]) end
 end
 assert(aa.reader.classic)
 -- The layout the page has now is marked.
-aa.reader.fontSize=function()return 22 end;aa.reader.margins=function()return 30,22,12 end;aa.reader.classicBookStyle=function()return true end
+aa.reader.fontSize=function()return 22 end;aa.reader.lineSpacing=function()return 117 end;aa.reader.margins=function()return 40,40,16 end;aa.reader.classicBookStyle=function()return true end
 aa:layouts();local on={};for _,it in ipairs(chips('Оформление текста')) do if it.on then on[#on+1]=it.text end end
 assert(table.concat(on,'|')=='Обычно|Классический вид')
 print('PASS KOReader status filters, shelves, search, invalidation, day ranges, layout choices and marks')

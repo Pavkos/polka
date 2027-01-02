@@ -644,7 +644,8 @@ function Web.request(delay, no_gap)
     UIManager:scheduleIn(math.max(0, at - os.time()), scheduled)
 end
 
--- «Синхронизировать сейчас» (the round button).
+-- «Синхронизировать сейчас» (the button in Настройки, and in the quick panel: there with a book open, and then
+-- only the place and the reading time go, as in Web.request).
 function Web.tap()
     if not Web.cfg or Web.pid then return end
     if otherSync() then
@@ -656,7 +657,7 @@ function Web.tap()
         Web.refreshRow()
         return
     end
-    Web.start()
+    Web.start(readerUI() ~= nil)
 end
 
 -- Requests of the card (in the background) -----------------------------------------

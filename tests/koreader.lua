@@ -256,6 +256,22 @@ function K.run(within)
     end
 end
 
+--- The light of a Kindle: 24 steps, and as many of warmth, which KOReader counts in per cent. `did`: what it was told.
+K.power = { fl_min = 0, fl_max = 24, fl_warmth_min = 0, fl_warmth_max = 24, fl_intensity = 10, fl_warmth = 25, on = true, did = {} }
+function K.power:getCapacity() return 76 end
+function K.power:isCharging() return false end
+function K.power:isFrontlightOn() return self.on end
+function K.power:frontlightIntensity() return self.on and self.fl_intensity or 0 end
+function K.power:setIntensity(n) self.did[#self.did + 1] = n; self.fl_intensity, self.on = n, n > 0 end
+function K.power:turnOffFrontlight() self.did[#self.did + 1] = 'off'; self.on = false end
+function K.power:turnOnFrontlight() self.did[#self.did + 1] = 'on'; self.on = true end
+function K.power:toggleFrontlight() if self.on then self:turnOffFrontlight() else self:turnOnFrontlight() end end
+function K.power:updateResumeFrontlightState() self.resume = self.on end
+function K.power:frontlightWarmth() return self.fl_warmth end
+function K.power:setWarmth(n) self.fl_warmth = n end
+function K.power:toNativeWarmth(n) return math.floor(n * 24 / 100 + 0.5) end
+function K.power:fromNativeWarmth(n) return math.floor(n * 100 / 24 + 0.5) end
+
 --- Puts the widgets where `require` finds them. o: w, h, scale, brand (Kindle, Kobo, PocketBook, Android, or false).
 function K.install(o)
     o = o or {}
@@ -307,9 +323,9 @@ function K.install(o)
     local yes = function(is) return function() return is end end
     local is = function(name) return function() return K.brand == name end end
     K.device = K.device or { model = o.model or 'KindlePaperWhite5', isKindle = is('Kindle'), isKobo = is('Kobo'), isPocketBook = is('PocketBook'), isAndroid = is('Android'),
-        isTouchDevice = yes(true), hasWifiToggle = function() return K.wifi end, hasBattery = yes(true), hasFrontlight = yes(true), hasNaturalLight = yes(true),
+        isTouchDevice = yes(true), hasWifiToggle = function() return K.wifi end, hasBattery = yes(true), hasFrontlight = function() return K.light ~= false end, hasNaturalLight = function() return K.warm ~= false end,
         canRestart = yes(true), canSuspend = yes(true), hasEinkScreen = yes(true), hasColorScreen = yes(false), hasKeys = yes(false), input = {},
-        getPowerDevice = yes{ getCapacity = yes(76), isCharging = yes(false), frontlightIntensity = yes(10) },
+        getPowerDevice = function() return K.power end,
         screen = { getWidth = function() return K.w end, getHeight = function() return K.h end, getSize = function() return Geom:new{ w = K.w, h = K.h } end,
             scaleBySize = function(_, n) return math.ceil(n * K.scale) end, getDPI = yes(300), isColorEnabled = yes(false) } }
     put('device', K.device)
