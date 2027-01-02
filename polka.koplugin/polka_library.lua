@@ -146,7 +146,7 @@ function Library.articleRow(shell, rec, cw, h, remote)
     about[#about + 1] = savedOn(rec.mtime)
     local text = VerticalGroup:new{ align = "left", articleName(rec.title or rec.name, w),
         UI.text{ text = table.concat(about, " · "), size = 15, color = UI.C.text2, max_width = w } }
-    if not remote and rec.status == "complete" then
+    if rec.status == "complete" then
         table.insert(text, UI.vgap(UI.px(2)))
         table.insert(text, readMark(13))
     elseif percent and percent > 0 then
@@ -174,7 +174,7 @@ function Library.cell(shell, rec, w, cover_w, cover_h, remote)
     local percent = remote and remote.percent or rec.percent
     local mark_h = math.max(UI.px(5), readMark():getSize().h)
     local mark
-    if not remote and rec.status == "complete" then
+    if rec.status == "complete" then
         mark = readMark()
     elseif percent and percent > 0 then
         mark = UI.bar(fw, UI.px(4), percent)

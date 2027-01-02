@@ -3,12 +3,13 @@
 Polka: the end of a book.
 
 Instead of KOReader's «Вы достигли конца документа. Что требуется сделать
-теперь?» — a page of its own: the «ПРОЧИТАНО» stamp (the book is marked as
-read at once, with today's date, the way it goes into the формуляр; one tap
-takes it back), how long the book took (time in it, days since its first
-page, from the statistics), where the year's goal stands, and what to read
-next: the next unread book in the same folder, with «Открыть». «В книгу»
-goes back to the last page, «В библиотеку» to the shelves.
+теперь?» — a page of its own, the same on every device of the card: the
+«ПРОЧИТАНО» stamp with its day (the book is marked as read at once; «Снять
+отметку» takes it back), how long the book took, where the year stands, the
+rating and the line to oneself, and what to read next: the book opened before
+this one and not finished, or the next one of the same folder.
+
+The cross leads to «Главная», a swipe to the right back to the last page.
 ]]
 
 local BookList = require("ui/widget/booklist")
@@ -27,7 +28,6 @@ local Screen = Device.screen
 local Art = require("polka_art")
 local Books = require("polka_books")
 local Covers = require("polka_covers")
-local Icons = require("polka_icons")
 local UI = require("polka_ui")
 
 local End = InputContainer:extend{
@@ -120,16 +120,21 @@ local function nextBook(path)
     end
 end
 
--- «Дальше на полке «Классика»», or in the books folder itself, or in another folder.
-local function nextHeading(path)
-    local root = (Books.root or Books.getRoot()):gsub("/+$", "")
-    local rel = path:sub(1, #root + 1) == root .. "/" and path:sub(#root + 2) or nil
-    local shelf = rel and rel:match("^([^/]+)/")
-    if Books.isArticlePath(path) then return "Следующая статья" end
-    if shelf then return string.format("Дальше на полке «%s»", shelf) end
-    if rel then return "Дальше в библиотеке" end
-    local dir = util.splitFilePathName(path):gsub("/$", "")
-    return string.format("Дальше в папке «%s»", dir:match("([^/]+)$") or dir)
+-- What is being read beside this one, the last opened first; if nothing is, the next of the folder.
+-- After an article, an article.
+local function whatNext(path)
+    local article = Books.isArticlePath(path)
+    if not Books.records then pcall(Books.scan, Books) end
+    local ok, found = pcall(function()
+        for _, p in ipairs(Books.read_order or {}) do
+            local rec = p ~= path and Books:record(p)
+            if rec and (rec.article or false) == article and lfs.attributes(p, "mode") == "file" then
+                Books:info(rec)
+                if rec.status == "reading" then return Books:brief(rec) end
+            end
+        end
+    end)
+    return ok and found or nextBook(path)
 end
 
 local function upper(s)
@@ -179,7 +184,7 @@ function End:init()
     self.secs, self.first = bookTime(ui)
     local ok_id, id = pcall(function() return require("polka_places").bookId(ui) end)
     self.book_id = ok_id and type(id) == "string" and id ~= "" and id or nil
-    self.next = nextBook(self.path)
+    self.next = whatNext(self.path)
     self:build()
 end
 
@@ -203,117 +208,110 @@ function End:unmark()
     Books:invalidate(self.path)
 end
 
-local function button(text, filled, w, h, cb, size)
-    local border = math.max(2, UI.px(2))
-    local label = UI.text{ text = text, size = size or 17, family = "sans_bold",
-                           color = filled and UI.C.paper or UI.C.ink }
-    w = w or (label:getSize().w + 2 * UI.px(20) + 2 * border)
-    return UI.tap(UI.FrameContainer:new{
-        bordersize = border, color = UI.C.ink, background = filled and UI.C.ink or UI.C.paper,
-        radius = UI.px(10), padding = 0, margin = 0, width = w, height = h,
-        UI.center(w - 2 * border, h - 2 * border, label),
-    }, cb)
+-- «1 января 2027»: the day of the mark.
+function End:day()
+    local summary = self.ui.doc_settings:readSetting("summary") or {}
+    local key = tostring(summary.modified or ""):match("^%d%d%d%d%-%d%d%-%d%d$") or os.date("%Y-%m-%d")
+    return require("polka_achievements").formatDate(key, true) or key
 end
 
-local function stat(value, caption, w)
-    return UI.center(w, nil, VerticalGroup:new{
-        align = "center",
-        UI.text{ text = value, family = "serif_bold", size = 24, max_width = w - UI.px(8) },
-        UI.vgap(UI.px(2)),
-        UI.text{ text = caption, size = 14, color = UI.C.text2, max_width = w - UI.px(8) },
-    })
-end
-
--- The stamp, the book and its numbers, centred in width cw (stamp area W wide).
--- `tight`, a share of the air between the lines: with it the title is smaller too, for a long
--- one on a small screen.
-function End:topBlock(W, cw, tight)
+-- The stamp, the book and its numbers. `tight`, a share of the air between the lines: with it the title is
+-- smaller too, for a long one on a small screen.
+function End:topBlock(cw, tight)
     local vg = VerticalGroup:new{ align = "center" }
     local function add(w) table.insert(vg, w) end
     local function gap(n) add(UI.vgap(UI.px(n * (tight or 1)))) end
     -- the stamp, tilted a little to the left; the page keeps its place when it is taken off
-    local date = os.date("%d.%m.%Y")
-    local summary = self.ui.doc_settings:readSetting("summary") or {}
-    local y, m, d = tostring(summary.modified or ""):match("^(%d%d%d%d)-(%d%d)-(%d%d)")
-    if y then date = string.format("%s.%s.%s", d, m, y) end
-    local stamp = Art.stamp({ "ПРОЧИТАНО", date }, { size = 32, angle = -5, big = true, seed = Art.seed(self.path) })
+    local stamp = Art.stamp({ "ПРОЧИТАНО", self:day() }, { size = tight and 26 or 32, angle = -5, big = true, seed = Art.seed(self.path) })
     local box_h = stamp.box_h
-    add(UI.OverlapGroup:new{
-        dimen = Geom:new{ w = W, h = box_h },
-        self.marked and UI.center(W, box_h, stamp) or UI.vgap(box_h),
-    })
-    gap(22 + 10)
-    add(UI.para{ text = self.title or "", family = "serif_bold", size = tight and 26 or 34, width = cw, align = "center",
-                 max_lines = 3, line_height = 0.15 })
+    add(UI.OverlapGroup:new{ dimen = Geom:new{ w = cw, h = box_h }, self.marked and UI.center(cw, box_h, stamp) or UI.vgap(box_h) })
+    gap(18)
+    add(UI.para{ text = self.title or "", family = "serif_bold", size = tight and 25 or 30, width = cw, align = "center",
+                 max_lines = tight and 2 or 3, line_height = 0.1 })
     if self.authors and self.authors ~= "" then
-        gap(10)
+        gap(4)
         add(UI.text{ text = self.authors, size = 17, color = UI.C.text2, max_width = cw })
     end
-    gap(10 + 22)
-
-    -- time in the book · days since its first page · the year's goal
-    local col = math.floor(cw / 3)
+    gap(20)
     local goal = tonumber(G_reader_settings:readSetting("polka_goal")) or 24
-    local done = yearCount(self.path, self.marked)
-    local days = daysSince(self.first)
-    local row = HorizontalGroup:new{
-        align = "top",
-        stat(self.secs and self.secs >= 60 and UI.duration(self.secs) or "—", self.article and "в статье" or "в книге", col),
-        stat(days and string.format("%d %s", days, UI.plural(days, "день", "дня", "дней")) or "—", "с первой страницы", col),
-        stat(done and string.format("%d из %d", done, goal) or "—", "цель на год", cw - 2 * col),
-    }
-    add(UI.hline(cw))
-    gap(18)
-    add(row)
-    gap(18)
-    add(UI.hline(cw))
-    add(UI.vgap(UI.px(10)))
-    -- «Штамп уже в формуляре · Отменить»
-    local quiet = self.marked and "Штамп уже в формуляре · " or "Штамп снят · "
-    local action = self.marked and "Отменить" or "Вернуть"
-    local link = UI.text{ text = action, size = 14.5, family = "sans_bold" }
-    local lw = link:getSize().w
-    local underlined = VerticalGroup:new{ align = "left", link, UI.hline(lw, UI.C.ink, math.max(1, UI.px(1))) }
-    add(UI.tap(HorizontalGroup:new{
-        align = "top",
-        UI.text{ text = quiet, size = 14.5, color = UI.C.text2 },
-        underlined,
-    }, function() self:toggleStamp() end))
-    if self.marked and self.book_id then
-        gap(20)
-        add(self:markBlock(cw))
+    local done, days = yearCount(self.path, self.marked), daysSince(self.first)
+    local facts = {}
+    if self.secs and self.secs >= 60 then facts[1] = { UI.duration(self.secs), self.article and "в статье" or "в книге" } end
+    if days then facts[#facts + 1] = { string.format("%d %s", days, UI.plural(days, "день", "дня", "дней")), "с начала" } end
+    if done and not self.article then facts[#facts + 1] = { string.format("%d из %d", done, goal), "за год" } end
+    if #facts > 0 then add(UI.numbers(cw, facts)) end
+    return vg
+end
+
+-- The rating (five stars, a tap on each) and the line to oneself.
+function End:markBlock(cw, tight)
+    local mark = require("polka_marks").get(self.book_id)
+    local function again()
+        self:build()
+        UIManager:setDirty(self, "ui")
+    end
+    local vg = VerticalGroup:new{ align = "center" }
+    if not tight then
+        table.insert(vg, UI.text{ text = "Ваша оценка", size = 16, color = UI.C.text2 })
+        table.insert(vg, UI.vgap(UI.px(6)))
+    end
+    table.insert(vg, require("polka_bookpage").stars(self.book_id, 34, 14, again))
+    table.insert(vg, UI.vgap(UI.px(tight and 6 or 14)))
+    if mark.line then
+        table.insert(vg, UI.tap(UI.para{ text = "«" .. mark.line .. "»", family = "serif", size = 18, width = cw, align = "center", max_lines = tight and 2 or 3, line_height = 0.2 },
+            function() self:editLine() end))
+    else
+        table.insert(vg, UI.secondary("Строчка себе на потом", cw, function() self:editLine() end, tight and { height = 42, size = 17 } or nil))
     end
     return vg
 end
 
--- The rating (five stars, a tap on each) and the line to oneself, cw wide.
-function End:markBlock(cw)
-    local Marks = require("polka_marks")
-    local mark = Marks.get(self.book_id)
-    local stars = HorizontalGroup:new{ align = "center" }
-    for n = 1, 5 do
-        local star = UI.center(UI.px(46), UI.px(44), UI.text{ text = (mark.rating or 0) >= n and "★" or "☆", size = 30 })
-        table.insert(stars, UI.tap(star, function()
-            Marks.rate(self.book_id, mark.rating ~= n and n or nil)
-            G_reader_settings:flush()
-            self:build()
-            UIManager:setDirty(self, "ui")
-        end))
+-- What to read next: its small cover, its name, how far it is, «Читать».
+function End:nextBlock(cw)
+    local rec = self.next
+    local vg = VerticalGroup:new{ align = "left", UI.hline(cw), UI.vgap(UI.px(14)),
+        UI.text{ text = "Дальше", size = 18, family = "sans_bold", max_width = cw }, UI.vgap(UI.px(10)) }
+    local cover_w, cover_h = UI.px(50), UI.px(72)
+    local cover
+    if rec.article then
+        cover_w, cover_h = UI.px(72), UI.px(54)
+        cover = require("polka_pages").cover(rec, cover_w, cover_h)
+    elseif rec.has_cover and Books:cover(rec.path, cover_w - 2, cover_h - 2) then
+        cover = Covers.widget(rec, cover_w, cover_h)
+    else
+        local border = math.max(1, UI.px(1))
+        cover = UI.FrameContainer:new{
+            bordersize = border, color = UI.C.mid, background = UI.C.tint, padding = 0, margin = 0, width = cover_w, height = cover_h,
+            UI.center(cover_w - 2 * border, cover_h - 2 * border, UI.text{ text = initials(rec.title), family = "serif_bold",
+                size = 13, max_width = cover_w - 2 * border - UI.px(4), color = UI.C.ink }),
+        }
     end
-    local line_text = mark.line and ("«" .. mark.line .. "»") or "Строчка себе — Полка покажет её через год"
-    local line = UI.para{ text = line_text, family = mark.line and "serif" or "sans", size = mark.line and 17 or 14.5,
-                          color = mark.line and UI.C.ink or UI.C.text2, width = cw, align = "center", max_lines = 3 }
-    return VerticalGroup:new{
-        align = "center",
-        stars,
-        UI.vgap(UI.px(8)),
-        UI.tap(line, function() self:editLine() end),
+    local open = UI.primary("Читать", UI.px(112), function() self:openNext() end, { height = 48, size = 17 })
+    local text_w = math.max(UI.px(40), cw - cover_w - UI.px(14) - open:getSize().w - UI.px(14))
+    local state = rec.status == "reading" and (tonumber(rec.percent) or 0) > 0 and require("polka_home").progressLine(rec) or "Ещё не начата"
+    local texts = VerticalGroup:new{
+        align = "left",
+        UI.text{ text = rec.title or rec.name, family = "sans_bold", size = 18, max_width = text_w },
+        UI.vgap(UI.px(3)),
+        UI.text{ text = state, size = 15, color = UI.C.text2, max_width = text_w },
     }
+    local left = HorizontalGroup:new{ align = "center", cover, UI.hgap(UI.px(14)), texts }
+    table.insert(vg, UI.split(cw, left, open, math.max(cover_h, open:getSize().h)))
+    return vg
+end
+
+-- «Снять отметку», underlined: quiet, but within reach.
+function End:stampLink(cw)
+    local link = UI.text{ text = self.marked and "Снять отметку" or "Отметить прочитанной", size = 16, color = UI.C.text2 }
+    local w = link:getSize().w
+    return UI.center(cw, nil, UI.tap(UI.pad(VerticalGroup:new{ align = "left", link, UI.hline(w, UI.C.text2, math.max(1, UI.px(1))) },
+        { left = UI.px(20), right = UI.px(20), top = UI.px(10), bottom = UI.px(10) }), function() self:toggleStamp() end))
 end
 
 function End:editLine()
     local Marks = require("polka_marks")
     local InputDialog = require("ui/widget/inputdialog")
+    require("polka_keyboard").ready("ru")
     local dialog
     dialog = InputDialog:new{
         title = "Строчка себе",
@@ -336,119 +334,57 @@ function End:editLine()
     dialog:onShowKeyboard()
 end
 
--- What to read next, and the shelves, bw wide; `alone`: the shelves only.
-function End:bottomBlock(bw, alone)
-    local bottom = VerticalGroup:new{ align = "left" }
-    if self.next and not alone then
-        table.insert(bottom, UI.text{ text = nextHeading(self.next.path), size = 14, family = "sans_bold", max_width = bw })
-        table.insert(bottom, UI.vgap(UI.px(14)))
-        local cover_w, cover_h = UI.px(50), UI.px(72)
-        local cover
-        if self.next.has_cover and Books:cover(self.next.path, cover_w - 2, cover_h - 2) then
-            cover = Covers.widget(self.next, cover_w, cover_h)
-        else
-            local border = math.max(1, UI.px(1.5))
-            cover = UI.FrameContainer:new{
-                bordersize = border, color = UI.C.ink, background = UI.C.tint, radius = UI.px(3),
-                padding = 0, margin = 0, width = cover_w, height = cover_h,
-                VerticalGroup:new{
-                    align = "center",
-                    UI.vgap(cover_h - 2 * border - UI.px(20)),
-                    UI.center(cover_w - 2 * border, UI.px(14), UI.text{ text = initials(self.next.title), family = "serif_bold",
-                        size = 9, max_width = cover_w - 2 * border - UI.px(4), color = UI.C.ink }),
-                },
-            }
-        end
-        local open = button("Открыть", true, nil, UI.px(44), function() self:openNext() end, 16)
-        local text_w = math.max(UI.px(40), bw - cover_w - UI.px(16) - open:getSize().w - UI.px(16))
-        local state
-        if self.next.status == "reading" and self.next.percent and self.next.percent > 0 then
-            state = UI.percent(self.next.percent)
-        else
-            state = "не начата"
-        end
-        local who = (self.next.authors and self.next.authors ~= "") and (self.next.authors .. " · " .. state) or state
-        local texts = VerticalGroup:new{
-            align = "left",
-            UI.text{ text = self.next.title or self.next.name, family = "serif_bold", size = 20, max_width = text_w },
-            UI.vgap(UI.px(2)),
-            UI.text{ text = who, size = 14.5, color = UI.C.text2, max_width = text_w },
-        }
-        local left = HorizontalGroup:new{ align = "center", cover, UI.hgap(UI.px(16)), texts }
-        table.insert(bottom, UI.split(bw, left, open, math.max(cover_h, open:getSize().h)))
-        table.insert(bottom, UI.vgap(UI.px(18)))
-        table.insert(bottom, UI.hline(bw))
-        table.insert(bottom, UI.vgap(UI.px(14)))
-    end
-    table.insert(bottom, button("В библиотеку", false, bw, UI.px(50), function() self:toLibrary() end))
-    return bottom
-end
-
 function End:build()
     if self[1] then
         self[1]:free()
         self[1] = nil
     end
-    local W, H = self.dimen.w, self.dimen.h
-    local head = VerticalGroup:new{ align = "left" }
-    table.insert(head, UI.pad(UI.statusRow(W - 2 * UI.px(18)), { left = UI.px(18), right = UI.px(18), top = UI.px(4) }))
-    -- ‹ В книгу
-    local back = UI.tap(UI.pad(HorizontalGroup:new{
-        align = "center",
-        Icons.widget("chev_left", UI.px(22), { stroke = math.max(2, UI.px(2)) }),
-        UI.hgap(UI.px(4)),
-        UI.text{ text = self.article and "В статью" or "В книгу", size = 16 },
-    }, { left = UI.px(14), right = UI.px(24), top = UI.px(8), bottom = UI.px(8) }), function() self:close() end)
-    table.insert(head, UI.left(W, back))
-    local head_h = head:getSize().h
-    local M = UI.px(32)
-    local bottom_pad = UI.px(30)
-
-    -- As in the mockup: the book at the top, what is next at the bottom. For a title of several
-    -- lines the upper half gets tighter; what is next is left out last of all.
-    local upright = H >= W
-    local top, bottom, top_gap, stacked
-    for _, try in ipairs(upright and { {}, { 0.8 }, { 0.5 }, { 0.5, true } } or { {} }) do
-        if top then
-            top:free()
-            bottom:free()
+    local W, H, M = self.dimen.w, self.dimen.h, UI.px(28)
+    local box = UI.px(44)
+    local cross = UI.tap(UI.center(box, box, UI.glyph("close", 27)), function() self:leave() end)
+    local head = VerticalGroup:new{ align = "left",
+        UI.pad(UI.statusRow(W - 2 * M), { left = M, right = M, top = UI.px(4) }),
+        UI.pad(UI.split(W - 2 * M + UI.px(8), UI.hgap(0), cross, box), { left = M }) }
+    local room = H - head:getSize().h - UI.px(8)
+    local body
+    if H >= W then
+        -- On one page whatever the screen is: first with less air, then without what is next.
+        for _, try in ipairs{ {}, { 0.7 }, { 0.4 }, { 0.4, true } } do
+            if body then body:free() end
+            body = self:column(W - 2 * M, try[1], try[2])
+            if body:getSize().h <= room then break end
         end
-        top_gap = UI.px(32 * (try[1] or 1))
-        top = self:topBlock(W, W - 2 * UI.px(40), try[1])
-        bottom = self:bottomBlock(W - 2 * M, try[2])
-        stacked = head_h + top_gap + top:getSize().h + UI.px(16) + bottom:getSize().h + bottom_pad
-        if stacked <= H then break end
-    end
-    local vg = VerticalGroup:new{ align = "center", head }
-    if upright or stacked <= H then
-        table.insert(vg, UI.vgap(top_gap))
-        table.insert(vg, top)
-        table.insert(vg, UI.vgap(math.max(0, H - stacked) + UI.px(16)))
-        table.insert(vg, UI.pad(bottom, { left = M, right = M }))
+        body = UI.pad(body, { left = M, right = M })
     else
-        -- turned on its side: the book on the left, what is next on the right
-        top:free()
-        bottom:free()
-        local lw = math.floor(W * 0.56)
-        local rw = W - lw
-        local room = H - head_h
-        top = self:topBlock(lw, lw - 2 * UI.px(32))
-        if top:getSize().h + UI.px(12) > room then
-            top:free()
-            top = self:topBlock(lw, lw - 2 * UI.px(32), 0.5)
+        -- turned on its side: the book on the left, what is to be done on the right
+        local w = math.floor((W - 3 * M) / 2)
+        local left, right
+        for _, try in ipairs{ {}, { 0.4 }, { 0.4, true } } do
+            if left then left:free(); right:free() end
+            left = self:topBlock(w, try[1])
+            right = self:column(w, try[1], try[2], true)
+            if math.max(left:getSize().h, right:getSize().h) <= room then break end
         end
-        bottom = self:bottomBlock(rw - 2 * M)
-        local th, bh = top:getSize().h, bottom:getSize().h
-        table.insert(vg, HorizontalGroup:new{
-            align = "top",
-            UI.pad(top, { top = math.max(UI.px(12), math.floor((room - th) / 2)) }),
-            UI.pad(bottom, { left = M, right = M, top = math.max(0, math.floor((room - bh) / 2)) }),
-        })
+        body = HorizontalGroup:new{ align = "top", UI.hgap(M), left, UI.hgap(M), right }
     end
     self[1] = UI.FrameContainer:new{
         bordersize = 0, padding = 0, margin = 0, background = UI.C.paper, width = W, height = H,
-        vg,
+        VerticalGroup:new{ align = "left", head, body },
     }
+end
+
+-- The parts under one another. `aside`: the book itself stands beside them.
+function End:column(cw, tight, no_next, aside)
+    local vg = VerticalGroup:new{ align = "center" }
+    local function part(w, n)
+        if #vg > 0 then table.insert(vg, UI.vgap(UI.px(n * (tight or 1)))) end
+        table.insert(vg, w)
+    end
+    if not aside then part(self:topBlock(cw, tight), 0) end
+    if self.book_id then part(self:markBlock(cw, tight), 20) end
+    if self.next and not no_next then part(self:nextBlock(cw), 22) end
+    part(self:stampLink(cw), 16)
+    return vg
 end
 
 function End:toggleStamp()
@@ -461,10 +397,11 @@ function End:close()
     UIManager:close(self, "full")
 end
 
-function End:toLibrary()
+-- The book is read: to «Главная», or to the articles.
+function End:leave()
     local plugin = self.plugin
     self:close()
-    local tab = self.article and "articles" or "library"
+    local tab = self.article and "articles" or "home"
     UIManager:nextTick(function() plugin:onPolkaShow(tab) end)
 end
 
@@ -477,9 +414,12 @@ function End:openNext()
     end)
 end
 
--- Taps between the buttons, swipes and holds stay here.
+-- Taps between the buttons, swipes and holds stay here; a swipe to the right turns back to the last page.
 function End:onAnyTap() return true end
-function End:onAnySwipe() return true end
+function End:onAnySwipe(_, ges)
+    if ges and ges.direction == "east" then self:close() end
+    return true
+end
 function End:onAnyHold() return true end
 
 function End:onCloseWidget()

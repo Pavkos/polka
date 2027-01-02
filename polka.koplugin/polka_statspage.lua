@@ -284,7 +284,12 @@ local function card(shell, model, cw, H)
     local author_h = UI.text{ text = "Ag", size = 13 }:getSize().h
     local row_h = math.max(title_h + author_h + UI.px(12), probe:getSize().h)
 
-    local head_text = UI.text{ text = spaced("ЧИТАТЕЛЬСКИЙ ФОРМУЛЯР"), family = "serif_bold", size = 14 }
+    local head_text
+    for size = 14, 9, -1 do -- a narrow phone: smaller letters rather than half of the words
+        head_text = UI.text{ text = spaced("ЧИТАТЕЛЬСКИЙ ФОРМУЛЯР"), family = "serif_bold", size = size }
+        if head_text:getSize().w <= inner - UI.px(8) or size == 9 then break end
+        head_text:free()
+    end
     local head = UI.center(inner, head_text:getSize().h + UI.px(20), head_text)
     local colhead_h = UI.text{ text = "Ag", size = 11 }:getSize().h + UI.px(8)
     local function colhead(text, w, align)
@@ -410,7 +415,7 @@ end
 
 -- Значки ------------------------------------------------------------------------------
 
-local function badgeCell(b, w, units, title_h, sub_h, fresh)
+local function badgeCell(b, w, units, title_h, sub_h, fresh, size)
     local medal = Art.medallion{ units = units, earned = b.earned, progress = b.progress,
                                  num = b.num, cap = b.cap, icon = b.icon }
     local sub, sub_bold, sub_color
@@ -435,9 +440,9 @@ local function badgeCell(b, w, units, title_h, sub_h, fresh)
         align = "center",
         UI.center(w, medal:getSize().h, medal),
         UI.vgap(UI.px(6)),
-        UI.center(w, title_h, UI.text{ text = b.title, size = 12, family = b.earned and "sans_bold" or "sans",
+        UI.center(w, title_h, UI.text{ text = b.title, size = size, family = b.earned and "sans_bold" or "sans",
                                        color = b.earned and UI.C.ink or UI.C.text2, max_width = w - UI.px(6) }),
-        UI.center(w, sub_h, UI.text{ text = sub or "", size = 11, family = sub_bold and "sans_bold" or "sans",
+        UI.center(w, sub_h, UI.text{ text = sub or "", size = size - 1, family = sub_bold and "sans_bold" or "sans",
                                      color = sub_color, max_width = w - UI.px(6) }),
     }
 end
@@ -459,9 +464,12 @@ local function badges(shell, model, cw, H)
         if b.earned and not b.seen and model.badges_viewed then shell._fresh_badges[b.id] = true end
     end
 
-    local cols = A.ROW
+    local cols = A.ROW * (cw > H and 2 or 1) -- on its side: two themes in a row
     local rows = math.ceil(#model.badges / cols)
     local cell_w = floor(cw / cols)
+    local names = {}
+    for i, b in ipairs(model.badges) do names[i] = b.title end
+    local size = UI.sizeFor(names, "sans_bold", cell_w - UI.px(6), 12, 8)
     local title_h = UI.text{ text = "Ag", size = 12 }:getSize().h
     local sub_h = UI.text{ text = "Ag", size = 11 }:getSize().h
     local row_gap = UI.px(12)
@@ -476,7 +484,7 @@ local function badges(shell, model, cw, H)
         for c = 1, cols do
             local b = model.badges[(r - 1) * cols + c]
             if b then
-                table.insert(row, badgeCell(b, cell_w, units, title_h, sub_h, shell._fresh_badges[b.id]))
+                table.insert(row, badgeCell(b, cell_w, units, title_h, sub_h, shell._fresh_badges[b.id], size))
             end
         end
         table.insert(grid, row)

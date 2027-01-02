@@ -141,7 +141,7 @@ function Update.maybeCheck()
     if os.time() - (tonumber(state().checked) or 0) < DAY then return end
     Update.check(function(release)
         if release then
-            -- a dot by the gear, and the «Версия» row in Настройки
+            -- a dot by the gear, and the row «О Полке» in Настройки
             local Shell = package.loaded["polka_shell"]
             local shell = Shell and Shell.current
             if shell and shell.shown and not shell.page then shell:refresh("ui") end

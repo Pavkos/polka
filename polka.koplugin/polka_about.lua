@@ -2,7 +2,7 @@
 --[[--
 Polka: О Полке — what this is, what it stands on, where its source lives.
 
-Opened from Настройки («Версия»). Shows the version, the KOReader it runs
+Opened from Настройки («О Полке»). Shows the version, the KOReader it runs
 on, the licence (AGPL‑3.0: Polka is free software, as KOReader is), the
 address of the source, «Проверить обновления» and «Сообщить об ошибке»
 (a QR code of the page for reports, to open on a phone).
@@ -32,30 +32,8 @@ local function koreaderVersion()
     return (tostring(v):gsub("^v", ""):match("^[%d%.]+") or v)
 end
 
-local function row(cw, title, right, cb, sub)
-    local right_w = right and right:getSize().w or 0
-    local text_w = cw - right_w - (right and UI.px(12) or 0)
-    local left = UI.text{ text = title, size = 18, max_width = text_w }
-    if sub then
-        left = VerticalGroup:new{
-            align = "left",
-            left,
-            UI.vgap(UI.px(2)),
-            UI.text{ text = sub, size = 14, color = UI.C.text2, max_width = text_w },
-        }
-    end
-    local h = math.max(left:getSize().h, right and right:getSize().h or 0) + 2 * UI.px(15)
-    local w = VerticalGroup:new{ align = "left", UI.split(cw, left, right, h), UI.hline(cw) }
-    if cb then return UI.tap(w, cb) end
-    return w
-end
-
-local function value(text, cw)
-    return UI.text{ text = text, size = 15, color = UI.C.text2, max_width = math.floor(cw * 0.6) }
-end
-
-local function chevron()
-    return Icons.widget("chev_right", UI.px(22), { stroke = math.max(2, UI.px(2)) })
+local function value(text)
+    return function(cw) return UI.text{ text = text, size = 16, color = UI.C.text2, max_width = math.floor(cw * 0.62) } end
 end
 
 function About.reportBug()
@@ -75,7 +53,7 @@ end
 
 function About.buildPage(shell, id, W, H)
     local Update = require("polka_update")
-    local M = UI.px(32)
+    local M = shell:margin()
     local cw = W - 2 * M
     local vg = VerticalGroup:new{ align = "left" }
     local used = 0
@@ -90,34 +68,35 @@ function About.buildPage(shell, id, W, H)
         UI.vgap(UI.px(8)),
         UI.text{ text = "Полка " .. Update.short(Update.current()), family = "serif_bold", size = 38 },
         UI.vgap(UI.px(8)),
-        UI.text{ text = require("polka_device").isKindle() and "Оболочка для KOReader на Kindle" or "Оболочка для KOReader", size = 16, color = UI.C.text2 },
+        UI.text{ text = "Оболочка для KOReader", size = 16, color = UI.C.text2 },
     }
-    add(UI.vgap(UI.px(34)))
+    local air = W > H and 8 or 24
+    add(UI.vgap(UI.px(air)))
     add(UI.center(W, nil, head))
-    add(UI.vgap(UI.px(26)))
+    add(UI.vgap(UI.px(air)))
     add(UI.hline(W))
 
-    local list = VerticalGroup:new{ align = "left" }
-    table.insert(list, row(cw, "Основано на KOReader", value(koreaderVersion(), cw)))
-    table.insert(list, row(cw, "Лицензия", value("AGPL‑3.0 · свободная программа", cw)))
-    table.insert(list, row(cw, "Исходники", value("github.com/" .. About.REPO, cw)))
-    table.insert(list, row(cw, "Проверить обновления", chevron(), function()
+    local rows = {}
+    local function row(o) rows[#rows + 1] = o end
+    row{ title = "Основано на KOReader", right = value(koreaderVersion()) }
+    row{ title = "Свободная программа", note = "Лицензия AGPL‑3.0", right = false }
+    row{ title = "Исходники", note = "github.com/" .. About.REPO, right = false }
+    row{ title = "Проверить обновления", note = Update.hint, cb = function()
         Update.checkNow(function()
             if shell.shown and shell.page and shell.page.id == "about" then shell:refresh("ui") end
         end)
-    end, Update.hint))
-    table.insert(list, row(cw, "Сообщить об ошибке", chevron(), About.reportBug, "QR-код на страницу для ошибок"))
+    end }
+    row{ title = "Сообщить об ошибке", note = "QR-код на страницу для ошибок", cb = About.reportBug }
     local Launcher = require("polka_launcher")
     if Launcher.possible() then
         local installed = Launcher.installed()
-        table.insert(list, row(cw, "Полка на экране Kindle",
-            UI.pillButton(installed and "Убрать" or "Добавить", function()
+        row{ title = "Полка на экране Kindle", note = installed and "Значок «Полка» есть в библиотеке Kindle" or "Значок для запуска из библиотеки Kindle",
+            right = UI.pillButton(installed and "Убрать" or "Добавить", function()
                 if installed then Launcher.remove() else Launcher.install() end
                 shell:refresh("ui")
-            end),
-            nil, installed and "Значок «Полка» есть в библиотеке Kindle" or "Значок для запуска из библиотеки Kindle"))
+            end) }
     end
-    add(UI.pad(list, { left = M, right = M }))
+    add(UI.pad(UI.list(cw, rows, H - used), { left = M, right = M }))
 
     local note = UI.para{ text = "Полка — независимый проект. Не связана с Amazon и командой KOReader.",
                           size = 13.5, color = UI.C.text2, width = cw, align = "center" }

@@ -6,6 +6,7 @@ end
 local strips = {}
 package.loaded.polka_strip = {show=function(_, o) strips[#strips+1] = o.text .. " | " .. o.button end, drop=function() end}
 package.loaded.polka_device.fromName = function(kind) return kind == "ybx" and "Яндекс Книг" or "?" end
+package.loaded['ui/uimanager'] = { scheduleIn=function() end, unschedule=function() end }
 local data, online, request, completed, sent = {}, true, nil, nil, 0
 local id = string.rep("a",32)
 package.loaded.datastorage = {getSettingsDir=function() return "/unused" end}

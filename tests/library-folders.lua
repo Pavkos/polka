@@ -60,29 +60,28 @@ nodes['/books/History/Europe/e.epub']=nil;entries['/books/History/Europe']['e.ep
 nodes['/books/History/Europe'].modification=2;Books:scan()
 check(#Books.records==6 and #Books:childShelves('History')==1,'removed child disappears on rescan')
 check(nodes['/books/History/Asia/deeper/b.epub'].mode=='file','original file paths unchanged')
--- Exercise actual navigation-row callbacks, with lightweight layout stubs.
-local function widget(p)p=p or{};function p:getSize()return{w=self.w or #(self.text or'')*7+10,h=25}end;return p end
-local ui={C={paper=1,ink=0,mid=0,text2=0},px=function(n)return n end}
-function ui.text(p)return widget(p)end
-function ui.pill(p)return p end
-function ui.tap(p,cb)p.callback=cb;return p end
-function ui.hgap(n)return widget{w=n}end
-package.loaded.polka_ui=ui;package.loaded.polka_covers={};package.loaded.polka_pages={};package.loaded.polka_places={}
-package.loaded['ui/widget/horizontalgroup']={new=function(_,p)return widget(p)end}
-package.loaded['ui/widget/verticalgroup']={};package.loaded['ui/widget/buttondialog']={}
-local Library=require('polka_library');local chips
-for i=1,30 do local n,v=debug.getupvalue(Library.build,i);if not n then break end;if n=='chipsRow'then chips=v end end
-check(type(chips)=='function','navigation rows available')
-local shell={lib={shelf='History/Asia',query=nil,sort='title',page=2}}
-function shell:openLibrary(opts)self.picked=opts end
-local top=chips(shell,2000);local sub=chips(shell,2000,'History')
-local function tap(row,label)
- for _,w in ipairs(row)do if w.text==label then w.callback();return true end end;return false
-end
-check(tap(top,'History')and shell.picked.shelf=='History','top chip opens whole parent')
-check(tap(sub,'Asia')and shell.picked.shelf=='History/Asia','child chip opens exact second level')
-check(tap(sub,'Вся полка')and shell.picked.shelf=='History','back chip preserves parent scope')
-check(shell.picked.query=='','folder navigation clears stale search')
+-- «Порядок и фильтр»: the shelf, and its sub-shelves under it, on the real polka_ui.
+local K=dofile('tests/koreader.lua')
+K.install{w=600,h=800}
+package.loaded.polka_pages={};package.loaded.polka_places={}
+local Filter=require('polka_filterpage')
+local shell={lib={shelf='History/Asia',sort='title',filter='all',page=2},margin=function()return 28 end,refreshed=0}
+function shell:refresh()self.refreshed=self.refreshed+1 end
+function shell:closePage()self.closed=true end
+local function page()return Filter.buildPage(shell,'filter',600,700)end
+local seen=K.words(page())
+check(seen:find('History · 3',1,true)and seen:find('Вся полка',1,true)and seen:find('Asia · 2',1,true)and seen:find('Poetry · 1',1,true),'shelves with their number of books, and the sub-shelves of the chosen one: '..seen)
+check(not K.wrong(K.draw(page()),600,700),'nothing over another')
+K.tap(page(),'Вся полка')
+check(shell.lib.shelf=='History'and shell.lib.page==1 and shell.refreshed==1,'the whole shelf, from its first page')
+K.tap(page(),'Asia · 2')
+check(shell.lib.shelf=='History/Asia','a sub-shelf')
+K.tap(page(),'Poetry · 1')
+check(shell.lib.shelf=='Poetry'and not K.words(page()):find('Вся полка',1,true),'a shelf without sub-shelves')
+K.tap(page(),'Сначала новые')
+check(shell.lib.sort=='added','the order')
+K.tap(page(),'Отложены')
+check(shell.lib.filter=='abandoned','and a rarer filter')
 package.loaded['ui/geometry']={}
 local Tools=require('polka_tools')
 local made={}

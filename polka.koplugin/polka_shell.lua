@@ -129,13 +129,16 @@ function Shell:navBar()
     local W, H = self.dimen.w, UI.px(78)
     local pad, gap, round = UI.px(18), UI.px(4), UI.px(56)
     local w = math.floor((W - 2 * pad - round - 4 * gap) / #Shell.TABS)
+    local words = {}
+    for i, t in ipairs(Shell.TABS) do words[i] = t.label end
+    local size = UI.sizeFor(words, "sans_bold", w, 13, 8)
     local row = HorizontalGroup:new{ align = "center", UI.hgap(pad) }
     for _, t in ipairs(Shell.TABS) do
         local on = self.tab == t.id
         local color = on and UI.C.ink or UI.C.text2
         table.insert(row, UI.tap(UI.center(w, H, VerticalGroup:new{ align = "center",
             UI.glyph(on and t.icon .. "_on" or t.icon, 28, color), UI.vgap(UI.px(4)),
-            UI.text{ text = t.label, size = 13, family = on and "sans_bold" or "sans", color = color, max_width = w } }),
+            UI.text{ text = t.label, size = size, family = on and "sans_bold" or "sans", color = color, max_width = w } }),
             function() self:switchTab(t.id) end))
         table.insert(row, UI.hgap(gap))
     end
@@ -225,7 +228,8 @@ function Shell:buildTree(W, H)
         VerticalGroup:new{
             align = "left",
             header,
-            FrameContainer:new{ bordersize = 0, padding = 0, margin = 0, width = W, height = content_h, content },
+            -- (as high as the room there is, however little is in it: the sections stay at the foot)
+            UI.OverlapGroup:new{ dimen = Geom:new{ w = W, h = content_h }, allow_mirroring = false, content },
             nav,
         },
     }, status_holder
@@ -497,10 +501,6 @@ function Shell:switchTab(id)
     self:refresh("ui") -- partial e-ink update: quick, no black flash
 end
 
-function Shell:openTool(id)
-    self:openPage(id)
-end
-
 function Shell:closeTool()
     self:closePage()
 end
@@ -563,6 +563,7 @@ end
 
 function Shell:search()
     if self.tab == "quotes" and not self.page then return Quotes.search(self) end
+    require("polka_keyboard").ready("ru")
     local dialog
     dialog = InputDialog:new{
         title = "Поиск в библиотеке",
@@ -605,15 +606,6 @@ function Shell:openBook(path)
         fm:openFile(path) -- KOReader before 2026.03
     else
         require("apps/reader/readerui"):showReader(path)
-    end
-end
-
-function Shell:showInFolder(path)
-    local fm = require("apps/filemanager/filemanager").instance
-    self:close()
-    if fm then
-        local dir = util.splitFilePathName(path)
-        fm.file_chooser:changeToPath(dir, path)
     end
 end
 

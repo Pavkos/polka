@@ -3,9 +3,10 @@
 Polka («Полка») — a calm, Kindle-like home for KOReader.
 
 Shows its own home screen on top of the file manager at start-up and after a
-book is closed: Главная (current book, recent books, shelves), Библиотека
-(cover grid by shelf), Статистика, Инструменты (quotes, books over Wi‑Fi,
-OPDS catalogs, Instapaper, the site) and simplified Настройки.
+book is closed. Five sections, the same on every device of the card: Главная
+(the book being read, what has just come, the last ones), Библиотека (books and
+articles), Статистика, Цитаты, Настройки (with «Добавить»: books over Wi‑Fi,
+OPDS catalogs, Instapaper).
 
 Shelves are the top-level folders of the books directory. Covers and
 metadata come from KOReader's CoverBrowser cache, progress from each book's
@@ -81,6 +82,9 @@ function Polka:onDispatcherRegisterActions()
     Dispatcher:registerAction("polka_stats", {
         category = "none", event = "PolkaShow", arg = "stats", title = "Полка: статистика", general = true,
     })
+    Dispatcher:registerAction("polka_quotes", {
+        category = "none", event = "PolkaShow", arg = "quotes", title = "Полка: цитаты", general = true,
+    })
 end
 
 function Polka:init()
@@ -92,6 +96,8 @@ function Polka:init()
     if not ok then logger.err("Polka: quiet:", err) end
     ok, err = pcall(function() require("polka_sleep").install() end)
     if not ok then logger.err("Polka: sleep screen:", err) end
+    ok, err = pcall(function() require("polka_keyboard").setUp() end)
+    if not ok then logger.err("Polka: keyboard:", err) end
 
     if self.ui.document then
         -- Inside a book: reading like on a Kindle (status line, toolbar, «Aa»).
@@ -382,8 +388,8 @@ function Polka:addToMainMenu(menu_items)
                     end,
                 },
                 {
-                    text = "Чтение как на Kindle",
-                    help_text = "Нижняя строка «Осталось в главе», тулбар по тапу сверху страницы, панель «Aa». Свайп вниз от верхнего края по-прежнему открывает полное меню.",
+                    text = "Чтение в Полке",
+                    help_text = "Внизу «Осталось в главе», по касанию сверху страницы — оглавление, цитаты, закладка и оформление. Свайп вниз от верхнего края по-прежнему открывает полное меню.",
                     checked_func = function() return Reader.isOn() end,
                     callback = function()
                         local on = not Reader.isOn()
@@ -400,7 +406,7 @@ function Polka:addToMainMenu(menu_items)
                     end,
                 },
                 {
-                    text = "Меню выделения как на Kindle",
+                    text = "Меню выделения Полки",
                     help_text = "Небольшая панель рядом с выделенным текстом: Выделить, Заметка, Копировать, Словарь. Остальное — под «Ещё».",
                     enabled_func = function() return Reader.isOn() end,
                     checked_func = function() return Reader.isOn() and Reader.selectionMenuOn() end,

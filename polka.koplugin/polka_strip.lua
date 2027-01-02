@@ -30,20 +30,29 @@ function View:region()
     return Geom:new{ x = 0, y = Screen:getHeight() - h, w = Screen:getWidth(), h = h }
 end
 
+-- What is said and what can be done about it, on grey. Returns also where the button begins.
+local function bar(w, text, button)
+    local pad = UI.px(14)
+    local act = UI.text{ text = button, family = "sans_bold", size = 16 }
+    local act_w = act:getSize().w
+    return UI.pill(UI.split(w - 2 * pad, UI.text{ text = text, size = 15, max_width = w - 2 * pad - act_w - UI.px(16) }, act, UI.px(HEIGHT)),
+        { border = 0, background = UI.C.tint, radius = UI.px(8), hpad = pad, vpad = 0 }), w - pad - act_w - UI.px(16)
+end
+
+--- The same as a widget of a window of its own.
+function Strip.bar(w, text, button, cb)
+    return UI.tap((bar(w, text, button)), cb)
+end
+
 -- The strip for this width of the page (the screen can be turned meanwhile).
 function View:build(width)
     if self.width == width then return end
     self:free()
     self.width = width
-    local margin, pad = UI.px(16), UI.px(14)
-    local w = width - 2 * margin
-    local button = UI.text{ text = self.button, family = "sans_bold", size = 16 }
-    local room = w - 2 * pad - button:getSize().w - UI.px(16)
-    local text = UI.text{ text = self.text, size = 15, max_width = room }
-    self.button_x = margin + w - pad - button:getSize().w - UI.px(16)
-    self.box = UI.pill(UI.split(w - 2 * pad, text, button, UI.px(HEIGHT)),
-        { border = 0, background = UI.C.tint, radius = UI.px(8), hpad = pad, vpad = 0 })
-    self.margin = margin
+    self.margin = UI.px(16)
+    local button_x
+    self.box, button_x = bar(width - 2 * self.margin, self.text, self.button)
+    self.button_x = self.margin + button_x
 end
 
 function View:free()

@@ -248,6 +248,7 @@ end
 
 --- The round search button on this section looks in the quotes.
 function Quotes.search(shell)
+    require("polka_keyboard").ready("ru")
     local st = state(shell)
     local dialog
     dialog = InputDialog:new{

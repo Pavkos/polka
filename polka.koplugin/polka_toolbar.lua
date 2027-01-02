@@ -1,35 +1,31 @@
 -- SPDX-License-Identifier: AGPL-3.0-or-later
 --[[--
-Polka: the Kindle reading toolbar.
+Polka: the menu over an open book.
 
 Opens on a tap at the top of the page. Two panels over the page, which
 stays visible in between:
 
-  top     ‹ Главная · book title · search · ⋮ (KOReader's menu)
-          Шрифт · Оглавление · Закладка · Заметки
-  bottom  chapter · "Стр. 45 из 320 · 14%"
-          |◀ ━━━━●───|────|── ▶|   (tap the bar to jump, the ends jump by chapter)
+  top     ‹ the book · search · KOReader's own menu
+          Оформление · Оглавление · Цитаты · Закладка
+  bottom  ━━━━●────────   (a tap jumps there; the way back is over the bar then)
+          «Осталось в главе: 2 мин» · «Стр. 45 из 320 · 14 %»
 
 A tap on the page between the panels closes it.
 ]]
 
 local BottomContainer = require("ui/widget/container/bottomcontainer")
-local CenterContainer = require("ui/widget/container/centercontainer")
 local Event = require("ui/event")
 local FrameContainer = require("ui/widget/container/framecontainer")
 local Geom = require("ui/geometry")
 local GestureRange = require("ui/gesturerange")
 local HorizontalGroup = require("ui/widget/horizontalgroup")
 local InputContainer = require("ui/widget/container/inputcontainer")
-local LeftContainer = require("ui/widget/container/leftcontainer")
 local OverlapGroup = require("ui/widget/overlapgroup")
-local RightContainer = require("ui/widget/container/rightcontainer")
 local UIManager = require("ui/uimanager")
 local VerticalGroup = require("ui/widget/verticalgroup")
 local Device = require("device")
 local Screen = Device.screen
 
-local Icons = require("polka_icons")
 local UI = require("polka_ui")
 
 local function inside(pos, r)
@@ -133,57 +129,43 @@ function Toolbar:topPanel(W)
     local M = self:margin()
     local cw = W - 2 * M
     local row_h = UI.px(52)
-    local back = UI.tap(UI.pad(HorizontalGroup:new{
-        align = "center",
-        Icons.widget("chev_left", UI.px(22)),
-        UI.hgap(UI.px(2)),
-        UI.text{ text = "Главная", size = 16 },
-    }, { top = UI.px(10), bottom = UI.px(10), right = UI.px(16) }), function() self:goHome() end)
-    local icon = UI.px(26)
     local function iconButton(name, cb)
-        return UI.tap(UI.pad(Icons.widget(name, icon), { left = UI.px(14), top = UI.px(12), bottom = UI.px(12), right = UI.px(2) }), cb)
+        return UI.tap(UI.pad(UI.glyph(name, 26), { left = UI.px(13), top = UI.px(13), bottom = UI.px(13), right = UI.px(3) }), cb)
     end
     local actions = HorizontalGroup:new{
         align = "center",
         iconButton("search", function() self:search() end),
-        iconButton("dots", function() self:koreaderMenu() end),
+        iconButton("tool", function() self:koreaderMenu() end),
     }
-    local side = math.max(back:getSize().w, actions:getSize().w)
-    local title = UI.text{ text = self:title(), family = "sans_bold", size = 15,
-                           max_width = math.max(UI.px(60), cw - 2 * side - UI.px(12)) }
-    local row1 = OverlapGroup:new{
-        dimen = Geom:new{ w = cw, h = row_h },
-        LeftContainer:new{ dimen = Geom:new{ w = cw, h = row_h }, back },
-        CenterContainer:new{ dimen = Geom:new{ w = cw, h = row_h }, title },
-        RightContainer:new{ dimen = Geom:new{ w = cw, h = row_h }, actions },
-    }
+    local room = cw - actions:getSize().w - UI.px(12)
+    local back = UI.tap(UI.pad(HorizontalGroup:new{
+        align = "center",
+        UI.glyph("left", 24),
+        UI.hgap(UI.px(6)),
+        UI.text{ text = self:title(), family = "sans_bold", size = 17, max_width = room - UI.px(30) },
+    }, { top = UI.px(12), bottom = UI.px(12) }), function() self:goHome() end)
+    local row1 = UI.split(cw, back, actions, row_h)
 
     local bookmarked = false
     pcall(function() bookmarked = self.ui.bookmark:isPageBookmarked() end)
     local cells = {
-        { aa = true, label = self.ui.rolling and "Шрифт" or "Вид",
-          cb = function() self:closeThen(function() self.reader:openAa() end) end },
-        { icon = "list", label = "Оглавление", cb = function() self:closeThen(function() self.ui.toc:onShowToc() end) end },
-        { icon = bookmarked and "ribbon_filled" or "ribbon", label = bookmarked and "В закладках" or "Закладка",
+        { aa = true, label = "Оформление", cb = function() self:closeThen(function() self.reader:openAa() end) end },
+        { icon = "toc", label = "Оглавление", cb = function() self:closeThen(function() self.ui.toc:onShowToc() end) end },
+        { icon = "quote", label = "Цитаты", cb = function() self:closeThen(function() self.ui.bookmark:onShowBookmark() end) end },
+        { icon = bookmarked and "mark_full" or "mark", label = bookmarked and "В закладках" or "Закладка",
           cb = function() self:toggleBookmark() end },
-        { icon = "notes", label = "Заметки", cb = function() self:closeThen(function() self.ui.bookmark:onShowBookmark() end) end },
     }
     local cell_w = math.floor(W / #cells)
     local cell_h = UI.px(76)
     local glyph_box = UI.px(34)
     local row2 = HorizontalGroup:new{ align = "center" }
     for i, c in ipairs(cells) do
-        local glyph
-        if c.aa then
-            glyph = UI.text{ text = "Aa", family = "serif", size = 22 }
-        else
-            glyph = Icons.widget(c.icon, UI.px(28))
-        end
+        local glyph = c.aa and UI.text{ text = "Aa", family = "serif", size = 22 } or UI.glyph(c.icon, 26)
         local col = VerticalGroup:new{
             align = "center",
             UI.center(glyph_box * 2, glyph_box, glyph),
             UI.vgap(UI.px(5)),
-            UI.text{ text = c.label, size = 13, color = UI.C.text2 },
+            UI.text{ text = c.label, size = 13, max_width = cell_w - UI.px(6) },
         }
         local w = (i == #cells) and (W - cell_w * (#cells - 1)) or cell_w
         table.insert(row2, UI.tap(UI.center(w, cell_h, col), c.cb))
@@ -198,7 +180,6 @@ function Toolbar:topPanel(W)
             -- clock and battery, as on a Kindle when the toolbar is up
             UI.pad(UI.statusRow(cw, UI.px(26)), { left = M, right = M, top = UI.px(4) }),
             UI.pad(row1, { left = M, right = M }),
-            UI.pad(UI.hline(cw, UI.C.line), { left = M }),
             row2,
             UI.hline(W, UI.C.ink, math.max(2, UI.px(1))),
         },
@@ -213,63 +194,36 @@ function Toolbar:bottomPanel(W)
     if self.reader.footer and self.reader.footer.percent_finished then
         pct = self.reader.footer.percent_finished
     end
-    local where = UI.tap(UI.text{ text = string.format("Стр. %d из %d · %s", page, pages, UI.percent(pct, pct >= 1 and self.reader:finished())), size = 14 },
-        function() self:closeThen(function() self.ui.gotopage:onShowGotoDialog() end) end)
-    local chapter = ""
-    pcall(function() chapter = self.ui.toc:getTocTitleByPage(page) or "" end)
-    local chapter_w = UI.text{ text = chapter, size = 14, color = UI.C.text2,
-                               max_width = math.max(UI.px(40), cw - where:getSize().w - UI.px(20)) }
-    local row1 = UI.split(cw, chapter_w, where, UI.px(30))
-
-    local btn = UI.px(44)
     local ticks = {}
     pcall(function() ticks = self.ui.toc:getTocTicksFlattened() or {} end)
     local slider = Slider:new{
-        width = cw - 2 * btn,
-        height = btn,
+        width = cw,
+        height = UI.px(44),
         page = page,
         pages = pages,
         ticks = ticks,
         on_pick = function(p) self:jumpTo(p) end,
     }
-    local row2 = HorizontalGroup:new{
-        align = "center",
-        UI.tap(UI.center(btn, btn, Icons.widget("first", UI.px(24))), function() self:chapterJump(-1) end),
-        slider,
-        UI.tap(UI.center(btn, btn, Icons.widget("last", UI.px(24))), function() self:chapterJump(1) end),
-    }
+    local where = UI.tap(UI.pad(UI.text{ text = string.format("Стр. %d из %d · %s", page, pages, UI.percent(pct, pct >= 1 and self.reader:finished())),
+                                         family = "sans_bold", size = 14 }, { top = UI.px(8), bottom = UI.px(8), left = UI.px(10) }),
+        function() self:closeThen(function() self.ui.gotopage:onShowGotoDialog() end) end)
+    local left = UI.text{ text = self:timeLine(page, cw - where:getSize().w - UI.px(16)), size = 14, color = UI.C.text2,
+                          max_width = math.max(UI.px(40), cw - where:getSize().w - UI.px(16)) }
 
-    -- Third row, always the same height so the bar never moves under the
-    -- finger: time left, or a way back after a jump.
-    local row3_h = UI.px(40)
-    local row3
+    local vg = VerticalGroup:new{ align = "left", UI.hline(W, UI.C.ink, math.max(2, UI.px(1))), UI.vgap(UI.px(8)) }
     if self.origin_page and self.origin_page ~= page then
-        row3 = UI.tap(UI.pill(HorizontalGroup:new{
-            align = "center",
-            Icons.widget("chev_left", UI.px(18)),
-            UI.hgap(UI.px(4)),
-            UI.text{ text = "Назад к стр. " .. self.origin_page, size = 14 },
-        }, { hpad = UI.px(14), vpad = UI.px(5), radius = UI.px(16) }), function() self:goBack() end)
-    else
-        row3 = UI.text{ text = self:timeLine(page), size = 14, color = UI.C.text2, max_width = cw }
+        -- the way back after a jump, over the bar: it does not move under the finger
+        table.insert(vg, UI.pad(require("polka_strip").bar(cw, "Вы были на стр. " .. self.origin_page, "Вернуться", function() self:goBack() end),
+            { left = M, right = M, bottom = UI.px(2) }))
     end
-
-    local vg = VerticalGroup:new{
-        align = "left",
-        UI.hline(W, UI.C.ink, math.max(2, UI.px(1))),
-        UI.vgap(UI.px(10)),
-        UI.pad(row1, { left = M, right = M }),
-        UI.vgap(UI.px(4)),
-        UI.pad(row2, { left = M, right = M }),
-        UI.vgap(UI.px(2)),
-        UI.center(W, row3_h, row3),
-        UI.vgap(UI.px(12)),
-    }
+    table.insert(vg, UI.pad(slider, { left = M, right = M }))
+    table.insert(vg, UI.pad(UI.split(cw, left, where, UI.px(36)), { left = M, right = M }))
+    table.insert(vg, UI.vgap(UI.px(8)))
     return FrameContainer:new{ background = UI.C.paper, bordersize = 0, padding = 0, vg }
 end
 
--- "Осталось в главе: 6 мин · в книге: 33 мин"
-function Toolbar:timeLine(page)
+-- «Осталось в главе: 6 мин · в книге: 33 мин», the second part when there is room for it.
+function Toolbar:timeLine(page, room)
     local reader = self.reader
     local chapter, learning = reader:secsLeft("chapter", page)
     if not chapter then
@@ -278,7 +232,10 @@ function Toolbar:timeLine(page)
     local book = reader:secsLeft("book", page)
     local text = "Осталось в главе: " .. reader.timeLeft(chapter)
     if book and book - chapter > 30 then
-        text = text .. " · в книге: " .. reader.timeLeft(book, "book")
+        local whole = text .. " · в книге: " .. reader.timeLeft(book, "book")
+        local probe = UI.text{ text = whole, size = 14 }
+        if probe:getSize().w <= room then text = whole end
+        probe:free()
     end
     return text
 end
@@ -383,17 +340,6 @@ function Toolbar:jumpTo(page)
     end
     self.ui:handleEvent(Event:new("GotoPage", page))
     self:rebuild()
-end
-
-function Toolbar:chapterJump(dir)
-    local cur = self.ui:getCurrentPage()
-    local page
-    if dir > 0 then
-        page = self.ui.toc:getNextChapter(cur)
-    else
-        page = self.ui.toc:getPreviousChapter(cur)
-    end
-    if page then self:jumpTo(page) end
 end
 
 function Toolbar:goBack()

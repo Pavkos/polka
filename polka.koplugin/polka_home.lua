@@ -19,9 +19,10 @@ local UI = require("polka_ui")
 
 local Home = {}
 
--- «31 % · осталось ≈ 5 ч», or what there is to say instead. `remote`: a later place from elsewhere.
+-- «31 % · осталось ≈ 5 ч», or what there is to say instead. `remote`: a later place from elsewhere;
+-- it moves the place, «Прочитано» stays until a hand takes it off.
 function Home.progressLine(rec, remote)
-    if remote then return Places.displayLabel(remote) end
+    if remote and rec.status ~= "complete" then return Places.displayLabel(remote) end
     if rec.status == "complete" then
         local day = Books:finishInfo(rec.path).date
         local text = day and require("polka_achievements").formatDate(day)
@@ -34,8 +35,8 @@ function Home.progressLine(rec, remote)
 end
 
 local function share(rec, remote)
-    if remote then return UI.percent(remote.percent), remote.percent end
     if rec.status == "complete" then return nil, 1 end
+    if remote then return UI.percent(remote.percent), remote.percent end
     local p = tonumber(rec.percent) or 0
     return p > 0 and UI.percent(p) or nil, p
 end
@@ -44,8 +45,9 @@ local function bookTap(shell, rec, widget)
     return UI.tap(widget, function() shell:openBook(rec.path) end, function() shell:bookActions(rec) end)
 end
 
--- The band: one big cover and the ones read before it.
+-- The band: one big cover, what has just come («Новая»), and the ones read before.
 local function band(shell, W, M, max_h, books, incoming)
+    local new = Books:newcomer()
     local cw, gap = W - 2 * M, UI.px(16)
     local small = cw >= UI.px(430) and 3 or 2
     -- the sizes of the drawings: 168 and three of 109 in a line of 544, 136 and two of 99 on a phone
@@ -61,7 +63,9 @@ local function band(shell, W, M, max_h, books, incoming)
     for i = 1, math.min(#books, small + 1) do
         local rec = books[i]
         if i > 1 then table.insert(row, UI.hgap(gap)) end
-        table.insert(row, bookTap(shell, rec, Covers.badged(rec, i == 1 and big_w or small_w, i == 1 and big_h or small_h, (share(rec, incoming(rec))))))
+        local label = share(rec, incoming(rec))
+        if not label and new and new.path == rec.path then label = "Новая" end
+        table.insert(row, bookTap(shell, rec, Covers.badged(rec, i == 1 and big_w or small_w, i == 1 and big_h or small_h, label)))
     end
     return UI.FrameContainer:new{
         bordersize = 0, padding = 0, margin = 0, background = UI.C.tint, width = W,

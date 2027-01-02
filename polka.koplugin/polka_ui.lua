@@ -176,6 +176,30 @@ function UI.para(o)
     return tb
 end
 
+-- One line when it fits the width, else two: letters made bigger in KOReader (its «Screen DPI») must not
+-- eat the second half of a sentence.
+function UI.fit(o, w)
+    local t = UI.text(o)
+    if t:getSize().w <= w then return t end
+    t:free()
+    o.width, o.max_lines, o.line_height = w, o.max_lines or 2, o.line_height or 0.12
+    return UI.para(o)
+end
+
+-- The biggest of the sizes at which all the words fit the width.
+function UI.sizeFor(words, family, w, from, to)
+    for size = from, to + 1, -1 do
+        local ok = true
+        for _, text in ipairs(words) do
+            local t = UI.text{ text = text, family = family, size = size }
+            ok = ok and t:getSize().w <= w
+            t:free()
+        end
+        if ok then return size end
+    end
+    return to
+end
+
 -- A note as plain text: newer KOReader may keep notes as HTML.
 function UI.plainNote(note)
     if type(note) ~= "string" then return nil end
@@ -616,17 +640,19 @@ function UI.link(text, cb)
         { left = UI.px(20), top = UI.px(4), bottom = UI.px(4) }), cb)
 end
 
---- A line of a list: { icon, title, note, right = widget or false (no arrow), cb, hold, last, pad }.
+--- A line of a list: { icon, title, note, right = widget, a function of the width that makes one, or
+-- false (no arrow), cb, hold, last, pad }.
 function UI.listRow(cw, o)
     local right = o.right
+    if type(right) == "function" then right = right(cw) end
     if right == nil then right = glyph("right", 20, UI.C.text2) end
     local icon = o.icon and glyph(o.icon, 30)
     local left = icon and UI.px(30 + 18) or 0
     local room = cw - left - (right and right:getSize().w + UI.px(14) or 0)
-    local texts = VerticalGroup:new{ align = "left", UI.text{ text = o.title, size = 19, max_width = room } }
+    local texts = VerticalGroup:new{ align = "left", UI.fit({ text = o.title, size = 19 }, room) }
     if o.note and o.note ~= "" then
         table.insert(texts, UI.vgap(UI.px(2)))
-        table.insert(texts, UI.text{ text = o.note, size = 15, color = UI.C.text2, max_width = room })
+        table.insert(texts, UI.fit({ text = o.note, size = 15, color = UI.C.text2 }, room))
     end
     local h = math.max(texts:getSize().h, icon and UI.px(30) or 0, right and right:getSize().h or 0) + 2 * UI.px(o.pad or 12)
     local body = icon and HorizontalGroup:new{ align = "center", icon, UI.hgap(UI.px(18)), texts } or texts
@@ -634,6 +660,35 @@ function UI.listRow(cw, o)
     if not o.last then table.insert(row, UI.hline(cw)) end
     if not o.cb then return row end
     return UI.tap(row, o.cb, o.hold)
+end
+
+--- Lines of a list under one another. `room`: as high as they may be; when they are higher, they stand in
+-- two columns on a screen that is wide enough, and closer together on the others; where even that is too
+-- much (letters made very big), without the notes under the names.
+function UI.list(cw, rows, room)
+    local function column(w, from, to, pad, bare)
+        local vg = VerticalGroup:new{ align = "left" }
+        for i = from, to do
+            local o = {}
+            for k, v in pairs(rows[i]) do o[k] = v end
+            o.last, o.pad = i == to, pad or o.pad
+            if bare then o.note = nil end
+            table.insert(vg, UI.listRow(w, o))
+        end
+        return vg
+    end
+    local n = #rows
+    local one = column(cw, 1, n)
+    local h = one:getSize().h
+    if not room or h <= room then return one end
+    if n > 2 and cw >= UI.px(640) then
+        local gap, half = UI.px(32), math.ceil(n / 2)
+        local w = math.floor((cw - gap) / 2)
+        return HorizontalGroup:new{ align = "top", column(w, 1, half), UI.hgap(gap), column(w, half + 1, n) }
+    end
+    local close = column(cw, 1, n, math.max(3, 12 - math.ceil((h - room) / n / 2 / UI.px(1))))
+    if close:getSize().h <= room then return close end
+    return column(cw, 1, n, 9, true)
 end
 
 --- A fact: its name on the left, its value on the right, an arrow when it opens something.
@@ -672,7 +727,8 @@ function UI.statusRow(w, h)
     else
         left = UI.text{ text = "", size = 13 }
     end
-    local clock = UI.text{ text = datetime.secondsToHour(os.time(), G_reader_settings:isTrue("twelve_hour_clock")),
+    -- «05:03», as everywhere in Polka
+    local clock = UI.text{ text = G_reader_settings:isTrue("twelve_hour_clock") and datetime.secondsToHour(os.time(), true) or os.date("%H:%M"),
                            size = 14, family = "sans_bold" }
     local right = HorizontalGroup:new{ align = "center" }
     local powerd = Device:getPowerDevice()
@@ -706,17 +762,6 @@ function UI.icon(codepoint, size, color)
     }
 end
 
--- Section header: "Недавние ............ Все ›"
-function UI.sectionHeader(w, title, action_text, action_cb)
-    local left = UI.text{ text = title, family = "sans_bold", size = 14, color = UI.C.text2 }
-    local right
-    if action_text then
-        right = UI.tap(UI.pad(UI.text{ text = action_text .. "  ›", size = 15, color = UI.C.text2 },
-            { left = UI.px(16), top = UI.px(4), bottom = UI.px(4) }), action_cb)
-    end
-    return UI.split(w, left, right)
-end
-
 -- Russian plural forms: plural(5, "книга", "книги", "книг") -> "книг"
 function UI.plural(n, one, few, many)
     n = math.abs(math.floor(n or 0))
@@ -728,6 +773,10 @@ end
 
 function UI.books(n)
     return string.format("%d %s", n, UI.plural(n, "книга", "книги", "книг"))
+end
+
+function UI.quotes(n)
+    return string.format("%d %s", n, UI.plural(n, "цитата", "цитаты", "цитат"))
 end
 
 function UI.articles(n)

@@ -12,7 +12,8 @@ package.loaded.polka_net = {encode=function(t) sequence=sequence+1; local s='sna
     decode=function(s) return clone(encoded[s]) end}
 local Shared=require('polka_shared')
 Shared.FILE="./tests/.shared-cache-fixture.json"; os.remove(Shared.FILE)
-local days={};for i=1,31 do days[i]={date='2026-10-'..i,seconds=0} end
+local days={};for i=1,31 do days[i]={date=os.date('%Y-%m-%d',os.time()-(31-i)*86400),seconds=0} end
+days[31].seconds=180;days[30].seconds=120
 local summary={ok=true,card=7,time=100,timezone_minutes=300,reading={total_seconds=300,today_seconds=180,streak=2},days=days}
 local function q(id,mine) return {id=id,book_id='book',title='Book',text_preview='preview',note_preview='',mine=mine,device_kind='xteink'} end
 local first={ok=true,card=7,total=2,revision='abc',quotes={q('aaaaaaaa',true)},next='cursor2'}
@@ -83,33 +84,34 @@ package.loaded.polka_ui={}
 local Quotes=require('polka_quotes')
 check(not Quotes.delete(list[2]) and sidecars==0,'delete shared quote cannot open or write a sidecar')
 local all=Quotes.all();check(#all==2,'real quote list combines local annotations and cached other-device quotes once')
--- Real stats view uses only snapshot values on the shared branch; local stats
--- and achievements must not even be requested (they remain local elsewhere).
-local texts={}
-local function widget(t)
-    t=t or {};function t:getSize()return{w=80,h=20}end;function t:free()end;return t
-end
-local factory={new=function(_,t)return widget(t)end};function factory:extend(t)return self end
-for _,name in ipairs({'ui/geometry','ui/widget/horizontalgroup','ui/widget/overlapgroup','ui/widget/spinwidget',
- 'ui/widget/verticalgroup','ui/widget/widget'})do package.loaded[name]=factory end
-package.loaded.polka_achievements={compute=function()error('must not add local achievements')end,formatDate=function(k)return 'day '..k end}
-local paired=true;package.loaded.polka_web={configured=function()return paired end}
+-- «Статистика», the side of the whole Polka, on the real polka_ui: the card's numbers and, over them,
+-- only what was read on this reader since they came.
+local K=dofile('tests/koreader.lua')
+K.install{w=600,h=800}
+package.loaded.polka_ui=nil
+local paired=true
+package.loaded.polka_web={configured=function()return paired end}
 package.loaded.polka_art={}
-package.loaded.polka_stats={compute=function()error('must not add local statistics')end}
-package.loaded.polka_ui={C={},px=function(n)return n end,duration=function(n)return tostring(n)..'sec'end,
- text=function(t)texts[#texts+1]=t.text;return widget(t)end,para=function(t)return widget(t)end,
- tap=function(w)return w end,center=function(_,_,w)return w end,left=function(_,w)return w end,
- split=function(_,a)return a end,canvas=function()return widget()end,vgap=function()return widget()end,
- pad=function(w)return w end,pill=function(w)return w end}
+package.loaded.polka_achievements={compute=function()return nil end,formatDate=function(k)return 'day'end}
+local since={}
+package.loaded.polka_stats={MIN_SECS=60,since=function()return since end,compute=function()return nil end}
+package.loaded.polka_books.finished=function()return{}end;package.loaded.polka_books.finishedThisYear=function()return 0 end
+package.loaded.polka_places={displaySnapshot=function()return function()end end}
+package.loaded.polka_covers={};package.loaded.polka_pages={}
 local Page=require('polka_statspage')
-Page.build({stats_scope='shared',margin=function()return 20 end},600,800)
-local found=false;for _,t in ipairs(texts)do if tostring(t):find('300sec',1,true)then found=true end end
-check(found,'shared statistics displays exact cloud total with no local addition')
-local function shows(s)for _,t in ipairs(texts)do if t==s then return true end end return false end
-check(shows('Обновить Полку')and not shows('Подключить билет'),'with a card: update from it')
-for _,t in ipairs(texts)do check(not tostring(t):match('^%d%d%d%d%-%d%d%-%d%d$'),'no machine dates on the screen')end
-texts={};paired=false
-Page.build({stats_scope='shared',margin=function()return 20 end},600,800)
-check(shows('Подключить билет')and not shows('Обновить Полку'),'without a card: connect one, not a button that does nothing')
+K.settings={polka_web=cfg}
+local shell={stats_scope='card',margin=function()return 28 end,openPage=function()end,refresh=function()end}
+local function look()return Page.build(shell,600,660)end
+local function shows(s)return K.words(look()):find(s,1,true)~=nil end
+check(shows('Вся Полка')and shows('3 мин|сегодня'),'the card\'s own number of today: '..K.words(look()))
+since={[days[31].date]=240}
+check(shows('7 мин|сегодня')and shows('2 дня|подряд'),'and what was read here since is added to it')
+check(not K.words(look()):find('%d%d%d%d%-%d%d%-%d%d'),'no machine dates on the screen')
+check(not K.wrong(K.draw(look()),600,660),'everything is on the screen and nothing over another')
+since={}
+Shared.invalidate();os.remove(Shared.FILE)
+check(shows('Синхронизировать')and not shows('Подключить сайт'),'with a card and nothing from it yet: update')
+paired=false
+check(not shows('Вся Полка')and shows('Здесь появится ваша статистика'),'without a card: this reader alone, no switch')
 os.remove(Shared.FILE);os.remove(Shared.FILE..'.tmp')
 print('shared cache: '..checks..' checks passed')

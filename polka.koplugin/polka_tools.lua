@@ -103,24 +103,21 @@ function Tools.fillPage(items, from, room, make)
 end
 
 -- «Добавить»: how a book gets here.
-local function addPage(shell, W)
+local function addPage(shell, W, H)
     local M = shell:margin()
-    local cw = W - 2 * M
-    local vg = VerticalGroup:new{ align = "left", UI.vgap(UI.px(8)) }
     local paired = require("polka_web").configured()
-    table.insert(vg, UI.listRow(cw, { icon = "globe", title = "С сайта или iPhone",
+    local rows = { { icon = "globe", title = "С сайта или iPhone",
         note = paired and "Придёт сама при синхронизации" or "Подключите сайт: книги придут сами",
-        cb = function() require("polka_site").open(shell) end }))
-    for i, it in ipairs(Tools.ITEMS) do
+        cb = function() require("polka_site").open(shell) end } }
+    for _, it in ipairs(Tools.ITEMS) do
         local mod, note = package.loaded[it.module], nil
         if mod and mod.summary then
             local ok, s = pcall(mod.summary, true)
             note = ok and s or nil
         end
-        table.insert(vg, UI.listRow(cw, { icon = it.icon, title = it.title, note = note or it.hint, last = i == #Tools.ITEMS,
-            cb = function() shell:openPage(it.id) end }))
+        rows[#rows + 1] = { icon = it.icon, title = it.title, note = note or it.hint, cb = function() shell:openPage(it.id) end }
     end
-    return UI.pad(vg, { left = M, right = M })
+    return UI.pad(UI.list(W - 2 * M, rows, H - UI.px(8)), { left = M, right = M, top = UI.px(8) })
 end
 
 -- Page hooks (polka_shell) -------------------------------------------------------
@@ -133,7 +130,7 @@ end
 function Tools.buildPage(shell, id, W, H)
     local mod = Tools.module(id)
     if mod then return mod.build(shell, W, H) end
-    return addPage(shell, W)
+    return addPage(shell, W, H)
 end
 
 local function call(id, name, ...)
@@ -240,6 +237,7 @@ function Tools.pickShelf(current, on_pick)
     buttons[#buttons + 1] = choice("Без полки", "")
     buttons[#buttons + 1] = {{ text = "Новая полка…", callback = function()
         UIManager:close(dialog)
+        require("polka_keyboard").ready("ru")
         local input
         input = InputDialog:new{
             title = "Новая полка",

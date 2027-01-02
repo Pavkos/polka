@@ -69,18 +69,15 @@ end
 
 -- «Обложка книги ›»: what is chosen now.
 local function chosen(text)
-    return HorizontalGroup:new{ align = "center", UI.text{ text = text, size = 16, color = UI.C.text2, max_width = UI.px(230) }, UI.hgap(UI.px(6)), UI.glyph("right", 20, UI.C.text2) }
+    return function(cw)
+        return HorizontalGroup:new{ align = "center", UI.text{ text = text, size = 16, color = UI.C.text2, max_width = math.min(UI.px(230), math.floor(cw * 0.45)) },
+            UI.hgap(UI.px(6)), UI.glyph("right", 20, UI.C.text2) }
+    end
 end
 
-local function list(shell, W, rows)
+local function list(shell, W, H, rows)
     local M = shell:margin()
-    local cw = W - 2 * M
-    local vg = VerticalGroup:new{ align = "left", UI.vgap(UI.px(8)) }
-    for i, r in ipairs(rows) do
-        r.last = i == #rows
-        table.insert(vg, UI.listRow(cw, r))
-    end
-    return UI.pad(vg, { left = M, right = M })
+    return UI.pad(UI.list(W - 2 * M, rows, H - UI.px(8)), { left = M, right = M, top = UI.px(8) })
 end
 
 local function flip(shell, key, now)
@@ -92,7 +89,7 @@ end
 
 -- Чтение ---------------------------------------------------------------------------
 
-local function readingPage(shell, W)
+local function readingPage(shell, W, H)
     local on = G_reader_settings:nilOrTrue("polka_reader")
     local rows = { {
         title = "Строка и меню Полки", note = "«Осталось в главе» внизу, меню по тапу сверху, «Аа»",
@@ -106,12 +103,12 @@ local function readingPage(shell, W)
     local goal = tonumber(G_reader_settings:readSetting("polka_goal")) or 24
     rows[#rows + 1] = { title = "Цель на год", note = "Одна на всех устройствах", right = chosen(UI.books(goal)),
         cb = function() require("polka_statspage").editGoal(shell) end }
-    return list(shell, W, rows)
+    return list(shell, W, H, rows)
 end
 
 -- Экран ------------------------------------------------------------------------------
 
-local function screenPage(shell, W)
+local function screenPage(shell, W, H)
     local rows = {}
     if Device:hasFrontlight() then
         rows[1] = { title = "Подсветка", note = "Яркость и тёплый свет", cb = function()
@@ -157,17 +154,17 @@ local function screenPage(shell, W)
             shell:refresh("ui")
         end)
     end }
-    return list(shell, W, rows)
+    return list(shell, W, H, rows)
 end
 
 -- Библиотека ---------------------------------------------------------------------------
 
-local function libraryPage(shell, W)
+local function libraryPage(shell, W, H)
     local grid_opts = {}
     for _, o in ipairs(GRID) do grid_opts[#grid_opts + 1] = { value = o.n, label = o.label } end
     local grid = require("polka_library").layout().n
     local autostart = G_reader_settings:nilOrTrue("polka_autostart")
-    return list(shell, W, {
+    return list(shell, W, H, {
         { title = "Папка с книгами", note = "Папки внутри неё становятся полками", right = chosen(shortPath(Books.root)), cb = function()
             filemanagerutil.showChooseDialog("Папка с книгами:", function(path)
                 G_reader_settings:saveSetting("polka_root", path)
@@ -189,7 +186,7 @@ end
 
 -- KOReader -----------------------------------------------------------------------------
 
-local function koreaderPage(shell, W)
+local function koreaderPage(shell, W, H)
     local rows = {
         { title = "Все настройки", note = "Меню KOReader: шрифты, словари, жесты, плагины", cb = function() shell:openKOReaderMenu() end },
         { title = "Файлы и папки", note = "Полка закроется, вернёт её значок дома", cb = function() shell:close() end },
@@ -198,7 +195,7 @@ local function koreaderPage(shell, W)
         rows[#rows + 1] = { title = "Перезапустить", right = false, cb = function() shell:exitKOReader(true) end }
     end
     rows[#rows + 1] = { title = Device:isKindle() and "Выйти в меню Kindle" or "Выйти", right = false, cb = function() shell:exitKOReader(false) end }
-    return list(shell, W, rows)
+    return list(shell, W, H, rows)
 end
 
 -- Настройки ------------------------------------------------------------------------------
@@ -223,7 +220,7 @@ local function card(shell, cw)
     local text = VerticalGroup:new{ align = "left",
         UI.text{ text = "Читательский билет", size = 15, color = UI.C.text2, max_width = room },
         UI.text{ text = paired and "№ " .. (number and tostring(number) or "…") or "Не подключён", family = "serif_bold", size = paired and 32 or 24, max_width = room },
-        UI.text{ text = paired and Web.summary(true) or "Статистика и цитаты со всех устройств", size = 15, color = UI.C.text2, max_width = room } }
+        UI.para{ text = paired and Web.summary(true) or "Статистика и цитаты со всех устройств", size = 15, color = UI.C.text2, width = room, max_lines = 3, line_height = 0.15 } }
     local inner = cw - 2 * (border + pad)
     return UI.tap(UI.FrameContainer:new{
         bordersize = border, color = UI.C.ink, background = UI.C.paper, radius = UI.px(10), margin = 0, padding = 0,
@@ -241,7 +238,7 @@ local function wifiNote(on)
     return ok and type(net) == "table" and type(net.ssid) == "string" and net.ssid or "Включён"
 end
 
-local function mainPage(shell, W)
+local function mainPage(shell, W, H)
     local M = shell:margin()
     local cw = W - 2 * M
     local vg = VerticalGroup:new{ align = "left", UI.vgap(UI.px(10)) }
@@ -267,10 +264,8 @@ local function mainPage(shell, W)
     rows[#rows + 1] = { icon = "info", title = "О Полке",
         note = newer and "Есть новая версия: " .. Update.short(newer.version) or "Версия " .. Update.short(Update.current()) .. ", обновление, помощь",
         cb = function() if Update.available() then Update.showSheet() else shell:openPage("about") end end }
-    for i, r in ipairs(rows) do
-        r.last = i == #rows
-        table.insert(vg, UI.listRow(cw, r))
-    end
+    local used = UI.px(10) + SettingsPage.card:getSize().h + UI.px(6)
+    table.insert(vg, UI.list(cw, rows, H - used))
     return UI.pad(vg, { left = M, right = M })
 end
 

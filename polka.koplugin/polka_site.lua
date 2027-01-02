@@ -35,29 +35,6 @@ local PAIR_POLL = 3 -- seconds between looks at the code, while the page is open
 
 -- Shared pieces --------------------------------------------------------------------
 
--- A list row: a title (and a quiet line under it) on the left, something on the right.
-local function row(cw, title, sub, right, cb, pad)
-    local right_w = right and right:getSize().w or 0
-    local text_w = cw - right_w - (right and UI.px(16) or 0)
-    local texts = VerticalGroup:new{
-        align = "left",
-        UI.text{ text = title, size = 19, family = "sans_bold", max_width = text_w },
-    }
-    if sub then
-        table.insert(texts, UI.vgap(UI.px(3)))
-        table.insert(texts, UI.text{ text = sub, size = 14.5, color = UI.C.text2, max_width = text_w })
-    end
-    local h = math.max(texts:getSize().h, right and right:getSize().h or 0) + 2 * UI.px(pad or 16)
-    local line = UI.split(cw, texts, right, h)
-    local w = VerticalGroup:new{ align = "left", line, UI.hline(cw) }
-    if cb then return UI.tap(w, cb) end
-    return w
-end
-
-local function chevron()
-    return Icons.widget("chev_right", UI.px(22), { stroke = math.max(2, UI.px(2)) })
-end
-
 -- The round «sync now» button; black while a sync runs.
 function Site.syncButton(size, busy)
     local border = math.max(2, UI.px(2))
@@ -437,7 +414,7 @@ local function ticket(cw)
             UI.right(content_w, VerticalGroup:new{ align = "right", UI.vgap(drop), status }),
         },
         UI.vgap(UI.px(6)),
-        UI.text{ text = Web.summary(), size = 15, color = UI.C.text2, max_width = content_w },
+        UI.fit({ text = Web.summary(), size = 15, color = UI.C.text2, max_lines = 3 }, content_w),
     }
     local inner = UI.FrameContainer:new{
         bordersize = inner_b, color = UI.C.ink, background = UI.C.paper, radius = UI.px(4),
@@ -460,20 +437,22 @@ local function siteView(shell, W, H)
             if shell.shown and shell.page and shell.page.id == "site" then shell:closePage() end
         end)
     end
-    local M = UI.px(32)
+    local M = shell:margin()
     local cw = W - 2 * M
     local vg = VerticalGroup:new{ align = "left" }
-    table.insert(vg, UI.vgap(UI.px(28)))
-    table.insert(vg, ticket(cw))
     table.insert(vg, UI.vgap(UI.px(18)))
+    table.insert(vg, ticket(cw))
+    table.insert(vg, UI.vgap(UI.px(10)))
+    local used = vg:getSize().h
+    vg:resetLayout()
+    local rows = {}
+    local function row(o) rows[#rows + 1] = o end
     local sync_btn = UI.tap(Site.syncButton(UI.px(52), Web.pid ~= nil), syncNow)
-    table.insert(vg, row(cw, "Синхронизировать сейчас", "Сама — при Wi‑Fi и после книги", sync_btn, nil))
-    table.insert(vg, row(cw, "Войти на сайт с телефона", "Покажу код — пароль не нужен", chevron(),
-        function() Site.loginCode() end))
-    table.insert(vg, row(cw, "Адрес", nil, UI.text{ text = Web.host(), size = 15, color = UI.C.text2,
-        max_width = cw - UI.px(120) }, nil, 18))
-    table.insert(vg, row(cw, Dev.t("Отключить этот Kindle"), "Что уже на сайте — останется", chevron(),
-        function() Site.confirmUnlink(shell) end))
+    row{ title = "Синхронизировать сейчас", note = "Обычно Полка делает это сама", right = sync_btn, pad = 8 }
+    row{ title = "Войти на сайт с телефона", note = "Покажу код — пароль не нужен", cb = function() Site.loginCode() end }
+    row{ title = "Адрес", right = function(w) return UI.text{ text = Web.host(), size = 16, color = UI.C.text2, max_width = w - UI.px(90) } end }
+    row{ title = Dev.t("Отключить этот Kindle"), note = "Что уже на сайте — останется", cb = function() Site.confirmUnlink(shell) end }
+    table.insert(vg, UI.list(cw, rows, H - used))
     return UI.pad(vg, { left = M, right = M })
 end
 

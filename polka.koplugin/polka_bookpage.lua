@@ -149,11 +149,12 @@ local function info(shell, path)
     if button and button.callback then button.callback() end
 end
 
-local function bookView(shell, rec, cw, H)
+-- The cover, the name, how far it is read, «Читать».
+local function head(shell, rec, cw)
     local path = rec.path
     local article = Books.isArticlePath(path)
     local remote = Places.displaySnapshot()(rec)
-    local done, later = rec.status == "complete", rec.status == "abandoned"
+    local done = rec.status == "complete"
     local vg = VerticalGroup:new{ align = "left", UI.vgap(UI.px(10)) }
     local cover_w, cover_h = UI.px(128), UI.px(190)
     local cover
@@ -170,25 +171,32 @@ local function bookView(shell, rec, cw, H)
     local who = article and rec.site or rec.authors
     if who and who ~= "" then table.insert(text, UI.text{ text = who, size = 15, color = UI.C.text2, max_width = w }) end
     table.insert(text, UI.vgap(UI.px(8)))
-    table.insert(text, UI.bar(w, UI.px(5), remote and remote.percent or done and 1 or rec.percent or 0))
+    table.insert(text, UI.bar(w, UI.px(5), done and 1 or remote and remote.percent or rec.percent or 0))
     table.insert(text, UI.vgap(UI.px(4)))
     table.insert(text, UI.text{ text = require("polka_home").progressLine(rec, remote), size = 15, color = UI.C.text2, max_width = w })
     table.insert(vg, HorizontalGroup:new{ align = "bottom", cover, UI.hgap(UI.px(22)), text })
     table.insert(vg, UI.vgap(UI.px(16)))
     table.insert(vg, UI.primary("Читать", cw, function() shell:openBook(path) end))
-    table.insert(vg, UI.vgap(UI.px(6)))
+    return vg
+end
 
+-- What can be done with it. `room`: as high as the list may be.
+local function actions(shell, rec, cw, room)
+    local path = rec.path
+    local article = Books.isArticlePath(path)
+    local done, later = rec.status == "complete", rec.status == "abandoned"
     local function change(status)
         return function()
             Page.setStatus(path, status)
             shell:refresh("ui")
         end
     end
-    local mark = Marks.get(bookId(path))
-    local rows = {
+    local mark, quotes = Marks.get(bookId(path)), Books:finishInfo(path).quotes or {}
+    local all = {
         { icon = "info", title = article and "О статье" or "О книге", note = "Описание и данные файла", cb = function() info(shell, path) end },
         { icon = "check", title = done and "Снять отметку «Прочитано»" or "Отметить прочитанной", right = false,
           note = done and "Место в книге останется" or "Снять можно здесь же", cb = change(not done and "complete" or nil) },
+        #quotes > 0 and { icon = "quote", title = "Цитаты", note = UI.quotes(#quotes), cb = function() require("polka_quotes").ofBook(shell, path) end },
         { icon = "star", title = "Оценка и строчка себе", note = starsText(mark) or mark.line or "Пока без оценки",
           cb = function() shell:openPage("book", { path = path, view = "mark" }) end },
         { icon = "later", title = later and "Вернуть в чтение" or "Отложить", right = false,
@@ -196,27 +204,32 @@ local function bookView(shell, rec, cw, H)
         { icon = "trash", title = Dev.t("Убрать с Kindle"), note = "Место, цитаты и время чтения останутся", right = false,
           cb = function() confirmRemove(shell, rec) end },
     }
-    -- a little closer together where the screen is low
-    local used, pad = vg:getSize().h, 12
-    local each = UI.listRow(cw, rows[1]):getSize().h
-    if used + each * #rows > H then pad = math.max(4, 12 - math.ceil((used + each * #rows - H) / #rows / 2 / UI.px(1))) end
-    for i, r in ipairs(rows) do
-        r.last, r.pad = i == #rows, pad
-        table.insert(vg, UI.listRow(cw, r))
+    local rows = {}
+    for _, r in ipairs(all) do if r then rows[#rows + 1] = r end end
+    return UI.list(cw, rows, room)
+end
+
+local function bookView(shell, rec, W, H, M)
+    if W > H then -- on its side: the book on the left, what to do with it on the right
+        local w = math.floor((W - 3 * M) / 2)
+        return HorizontalGroup:new{ align = "top", UI.hgap(M), head(shell, rec, w), UI.hgap(M), actions(shell, rec, w, H) }
     end
-    return vg
+    local cw = W - 2 * M
+    local top = head(shell, rec, cw)
+    local gap = UI.px(6)
+    return UI.pad(VerticalGroup:new{ align = "left", top, UI.vgap(gap), actions(shell, rec, cw, H - top:getSize().h - gap) }, { left = M, right = M })
 end
 
 function Page.buildPage(shell, id, W, H)
     local M = shell:margin()
-    local cw = W - 2 * M
     local o = shell.page.opts
     if lfs.attributes(o.path, "mode") ~= "file" then
         UIManager:nextTick(function() if shell.shown and shell.page and shell.page.opts == o then shell:closePage() end end)
         return UI.vgap(UI.px(10))
     end
     local rec = Books:info(Books:record(o.path))
-    return UI.pad(o.view == "mark" and markView(shell, rec, cw) or bookView(shell, rec, cw, H), { left = M, right = M })
+    if o.view == "mark" then return UI.pad(markView(shell, rec, W - 2 * M), { left = M, right = M }) end
+    return bookView(shell, rec, W, H, M)
 end
 
 return Page

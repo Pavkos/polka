@@ -855,14 +855,6 @@ end
 
 -- "Seen" marks: what was new stays marked until the view is left. -------------------
 
-function A.unseenBadges(model)
-    local n = 0
-    for _, b in ipairs(model.badges) do
-        if b.earned and not b.seen then n = n + 1 end
-    end
-    return n
-end
-
 -- Stamps on the card when it was last looked at; nil if never.
 function A.cardSeen()
     return tonumber(G_reader_settings:readSetting("polka_card_seen"))

@@ -100,7 +100,7 @@ local function str(v)
     return type(v) == "string" and v or nil
 end
 
--- One line for «Сайт» in Инструменты (read by polka_web while we run; it
+-- One line for the ticket in Настройки (read by polka_web while we run; it
 -- also tells polka_web we are alive, so long steps say how far they got).
 local function progress(text)
     local f = io.open(Sync.PROGRESS, "w")
