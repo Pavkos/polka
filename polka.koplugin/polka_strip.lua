@@ -6,6 +6,9 @@ A book opens at once at the newest place of the card (polka_places). The strip
 says where that place is from and leads back to the one this reader had. It goes
 with the first page turned, with a tap on it, or by itself in a while.
 
+The same strip offers a place that came too late for that, after a page was turned here: «На iPhone · 60 % ·
+вчера в 23:10», «Перейти». That one stays while the pages are turned.
+
 It is painted by KOReader's reading view, over the page: a window of its own would
 take the page turns for itself. It hears the taps before the page does, and only
 those on it.
@@ -78,12 +81,13 @@ function View:onTap(ges)
     return true
 end
 
---- Shows the strip over the page of an open book: { text, button, back = function }.
+--- Shows the strip over the page of an open book: { text, button, back = function, stays = true: also over the
+-- pages turned meanwhile }.
 function Strip.show(ui, o)
     Strip.drop(ui)
     local view = ui.view
     if not view or not view.registerViewModule then return end
-    local s = setmetatable({ ui = ui, text = o.text, button = o.button, back = o.back }, View)
+    local s = setmetatable({ ui = ui, text = o.text, button = o.button, back = o.back, stays = o.stays }, View)
     view:registerViewModule("polka_strip", s)
     ui._polka_strip = s
     -- this book's reader alone: the class and its touch zones stay as they are

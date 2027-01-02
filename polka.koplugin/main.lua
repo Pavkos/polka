@@ -219,6 +219,7 @@ function Polka:onSuspend()
 end
 
 function Polka:onResume()
+    if self.ui and self.ui.document then pcall(require("polka_places").sit, self.ui) end
     pcall(Web.onResume)
     pcall(function() require("polka_room").onResume() end)
 end

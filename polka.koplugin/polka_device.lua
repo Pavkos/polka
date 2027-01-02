@@ -121,4 +121,13 @@ function Dev.fromName(kind, model)
     return name or "другого устройства"
 end
 
+--- The same after «на»: «iPhone», «Xteink X4 Pro», «сайте», «другом Kindle».
+function Dev.onName(kind, model)
+    if kind == "web" then return "сайте" end
+    if kind == "xteink" then return Dev.fromName(kind, model) end
+    local name = Dev.brandOf(kind, model)
+    if kind == "kindle" and name == Dev.brand() then return "другом " .. name end
+    return name or "другом устройстве"
+end
+
 return Dev

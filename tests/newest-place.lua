@@ -15,7 +15,7 @@ package.loaded.docsettings = { findSidecarFile = function() return sidecar and "
 package.loaded["libs/libkoreader-lfs"] = { attributes = function() return sidecar end }
 package.loaded["ui/event"] = { new = function(_, name, value) return { name, value } end }
 package.loaded.util = { partialMD5 = function() return id end }
-package.loaded.polka_strip = { show = function(_, o) strip = o end, drop = function(ui) ui._polka_strip, strip = nil, nil end }
+package.loaded.polka_strip = { show = function(ui, o) ui._polka_strip, strip = o, o end, drop = function(ui) ui._polka_strip, strip = nil, nil end }
 local paired = true
 package.loaded.polka_web = { configured = function() return paired end }
 -- the real names and words, without KOReader's screen
@@ -26,7 +26,7 @@ package.loaded.polka_device = Dev
 local ui_code = io.open("polka.koplugin/polka_ui.lua"):read("*a")
 local when = assert(loadstring("local UI = { MONTHS_GEN = { [12] = 'декабря', [1] = 'января' } }\n" .. ui_code:match("(function UI%.day.-\nend\n)")
     .. ui_code:match("(function UI%.when.-\nend\n)") .. "return UI.when"))()
-package.loaded.polka_ui = { when = when, safely = function(f, ...) return f(...) end }
+package.loaded.polka_ui = { when = when, percent = function(p) return math.floor(p * 100) .. ' %' end, safely = function(f, ...) return f(...) end }
 local Places = require("polka_places")
 
 local page, stack, been = 1, {}, false
@@ -84,7 +84,62 @@ open(40, now - 900, nil, { t = now - 900, percent = 0.2 })
 page = 41; Places.moved(ui)
 data.remote = { [id] = phone(now - 60, 0.5) }
 Places.resume(ui)
-check(page == 41 and not strip, "but a page turned here since is newer")
+check(page == 41, "but nobody is moved from a page that was turned here since")
+check(strip and strip.text:match("^На iPhone · 50 %% · ") and strip.button == "Перейти", "the strip offers the place: " .. tostring(strip and strip.text))
+page = 42; Places.moved(ui)
+check(strip, "it stays while the pages are turned")
+strip.back()
+check(page == 100 and strip.text:match("^Продолжили с iPhone · ") and strip.button == "Вернуться", "«Перейти» goes there, and that leads back too")
+strip.back()
+check(page == 42, "to the page that was being read")
+Places.moved(ui); strip = nil
+Places.resume(ui)
+check(page == 42 and not strip, "one place is offered once")
+data.remote = { [id] = phone(now - 50, 0.7) }
+Places.resume(ui)
+check(strip and strip.text:match("70 %%"), "a later one is offered too")
+
+-- what was read there before the last time here is no news
+local function turned(at, closed, remote, mine)
+    data.declined, data.refused = {}, {}
+    open(at, closed, nil, mine)
+    page = at + 1; Places.moved(ui)
+    Places.record(ui) -- an exchange begins with that
+    data.remote = { [id] = remote }
+    Places.resume(ui)
+    return strip and strip.button == "Перейти" and page == at + 1
+end
+check(not turned(40, now - 900, phone(now - 1200, 0.5), { t = now - 900, percent = 0.2 }), "a place from before the last sitting here is not offered")
+check(not turned(40, now - 900, phone(now - 60, 1), { t = now - 900, percent = 0.2 }), "nor the end of a book finished there")
+check(not turned(99, now - 900, phone(now - 60, 0.5), { t = now - 900, percent = 99 / 200 }), "nor the place that is on screen")
+check(turned(1, nil, phone(now - 60, 0.5)), "a book that is new here: where the phone is in it")
+check(data.mine[id].percent == 2 / 200 and data.pending[id], "reading goes on here all the same")
+paired = false
+check(not turned(40, now - 900, phone(now - 60, 0.5)), "no card, no offers")
+paired = true
+data.declined = {}
+open(40, now - 9000, nil, { t = now - 9000, percent = 0.2 })
+page = 41; Places.moved(ui)
+ui._polka_place.sat.till = now - 1
+data.remote = { [id] = phone(now - 60, 0.5) }
+Places.resume(ui)
+check(not strip, "nothing is offered to one who has been reading for long")
+Places.ask(ui); Places.resume(ui)
+check(strip, "unless they ask for an exchange themselves")
+
+-- picked up again with the book open: the evening was read on the phone
+data.declined, data.refused = {}, {}
+open(40, now - 9000, nil, { t = now - 9000, percent = 0.2 })
+page = 60; Places.moved(ui); Places.record(ui)
+ui._polka_place.moved_at, data.mine[id].t = now - 7000, now - 7000
+Places.sit(ui)
+page = 61; Places.moved(ui)
+data.remote = { [id] = phone(now - 3600, 0.5) }
+Places.resume(ui)
+check(page == 61 and strip and strip.text:match("^На iPhone · 50 %%"), "a page turned before the network came takes nothing away")
+strip, data.declined = nil, {}
+Places.sit(ui); Places.resume(ui)
+check(not strip, "the next time it is no news any more")
 -- settings that hold only «Прочитано» from another device are no visit
 sidecar, been, page, data.mine, data.remote = now - 10, false, 1, {}, { [id] = phone(now - 60, 0.5) }
 Places.opened(ui); Places.resume(ui, true)

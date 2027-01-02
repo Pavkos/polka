@@ -9,7 +9,9 @@ sync sends these and brings back the places the card's other readers
 (another Kindle, an Xteink, the iPhone app) reached since. A book opens at once at
 the newest of them, before its first page is drawn, and a strip at the foot says
 whose it is and leads back (polka_strip): «Продолжили с iPhone · вчера в 23:10»,
-«Вернуться». A book taken off this reader and brought back opens where it was left.
+«Вернуться». A place that comes when a page has been turned here already moves nobody: the
+strip offers it, «На iPhone · 60 % · вчера в 23:10», «Перейти». A book taken off this reader
+and brought back opens where it was left.
 
 Everything lives in settings/polka_places.lua (written only here, in
 KOReader itself; the sync process reads it):
@@ -199,8 +201,8 @@ end
 function Places.moved(ui)
     if Places.going then return end -- taken there, not read up to there
     local info = ui and ui._polka_place
-    if info then info.moved_at = os.time() end
-    if ui and ui._polka_strip then require("polka_strip").drop(ui) end
+    if info then info.moved_at, info.turned = os.time(), true end
+    if ui and ui._polka_strip and not ui._polka_strip.stays then require("polka_strip").drop(ui) end
 end
 
 --- What a finished sync brought (polka_web): sent places stop being pending,
@@ -273,6 +275,27 @@ local function hereSince(mine, written, percent)
     percent = tonumber(percent)
     if t > 0 and noted and percent and math.abs(noted - percent) < 0.003 then return t end
     return math.max(t, tonumber(written) or 0)
+end
+
+-- For so long after the reader was picked up a place from elsewhere is still offered over the pages turned here.
+local SITTING = 15 * 60
+
+--- A sitting begins: the book has been opened, or the reader was picked up with it open. What was read elsewhere
+-- since the last one is news here, also if a page is turned before the exchange brings it.
+function Places.sit(ui)
+    local info = ui and ui._polka_place
+    local here = info and Places.here(ui)
+    local id = here and Places.bookId(ui)
+    if not id then return end
+    info.turned = nil
+    info.sat = { before = math.max(hereSince(tbl("mine")[id], info.since, here.percent), tonumber(info.moved_at) or 0),
+                 till = os.time() + SITTING }
+end
+
+--- The reader asked for an exchange: what it brings is offered however long the sitting is.
+function Places.ask(ui)
+    local sat = ui and ui._polka_place and ui._polka_place.sat
+    if sat then sat.till = math.max(sat.till, os.time() + 300) end
 end
 
 -- path -> checksum of the files here, as the last sync left them; read again once they change.
@@ -523,20 +546,50 @@ local function newest(id, info, percent)
     return r
 end
 
---- Called when the book is ready and not drawn yet: opens it at the newest place. Called again
--- when a sync has brought news with the book open: a page turned here since then is newer.
-function Places.resume(ui, opening)
-    local info = ui._polka_place
-    if opening and info then info.moved_at = nil end
-    local here = ui.document and info and Places.here(ui)
-    local id = here and Places.bookId(ui)
-    local r = id and newest(id, info, here.percent)
-    if not r then return end
-    -- where that is in this book, as this reader lays it out
+-- Is the reader at this place already? Where it is in this book, as this reader lays it out.
+local function isThere(ui, r, here)
     local page = targetPage(ui, r)
     local pages = ui.document:getPageCount()
     local there = (pages and pages > 0) and page / pages or (r.percent or 0)
-    if math.abs(here.percent - there) < 0.003 or (here.page and here.page == page) then return end
+    return math.abs(here.percent - there) < 0.003 or (here.page and here.page == page)
+end
+
+-- The place of another device that came too late to open the book at: a page has been turned here since. Nobody is
+-- moved from what they read; the strip says where the other device has got to, once for each place.
+local function offer(ui, info, id, here)
+    local sat = info.sat
+    if not sat or not info.turned or os.time() > sat.till or not require("polka_web").configured() then return end
+    local r = tbl("remote")[id]
+    local t = type(r) == "table" and not r.own and r.kind ~= "ybx" and tonumber(r.t)
+    if not t or t <= sat.before + 30 or (tonumber(r.percent) or 0) >= 0.99
+            or math.max(tonumber(tbl("declined")[id]) or 0, tonumber(tbl("refused")[id]) or 0) >= t or isThere(ui, r, here) then return end
+    local UI = require("polka_ui")
+    require("polka_strip").show(ui, {
+        text = "На " .. require("polka_device").onName(r.kind, r.model) .. " · " .. UI.percent(r.percent) .. " · " .. UI.when(t, os.time()),
+        button = "Перейти", stays = true,
+        back = function()
+            local from = Places.here(ui)
+            if from then resumeAt(ui, id, r, from) end
+        end,
+    })
+    tbl("declined")[id] = t
+    flush()
+end
+
+--- Called when the book is ready and not drawn yet: opens it at the newest place. Called again
+-- when a sync has brought news with the book open: a page turned here since then is newer, and the place from
+-- elsewhere is only offered.
+function Places.resume(ui, opening)
+    local info = ui._polka_place
+    if opening and info then
+        info.moved_at = nil
+        Places.sit(ui)
+    end
+    local here = ui.document and info and Places.here(ui)
+    local id = here and Places.bookId(ui)
+    if not id then return end
+    local r = newest(id, info, here.percent)
+    if not r or isThere(ui, r, here) then return offer(ui, info, id, here) end
     if resumeAt(ui, id, r, here) and (info.since or 0) > 0 then
         tbl("declined")[id] = r.t -- once: with a wrong clock it would come again and again
         flush()

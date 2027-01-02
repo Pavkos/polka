@@ -47,6 +47,8 @@ check(D.brand() == 'Kindle', 'a check that fails does not break the words')
 check(D.t(nil) == nil and D.t(5) == 5, 'what is not a string comes back as it is')
 
 -- the card's other devices, by what the site says
+check(D.onName('iphone') == 'iPhone' and D.onName('web') == 'сайте' and D.onName('watch') == 'другом устройстве', 'after «на»')
+check(D.onName('kindle', 'Kindle Paperwhite') == 'другом Kindle' and D.onName('kindle', 'Kobo Clara') == 'Kobo' and D.onName('xteink', 'Xteink X4 Pro') == 'Xteink X4 Pro', 'readers after «на»')
 check(D.brandOf('xteink') == 'Xteink' and D.brandOf('iphone') == 'iPhone' and D.brandOf('other') == nil, 'other kinds')
 check(D.brandOf('kindle') == 'Kindle' and D.brandOf('kindle', 'Kindle Paperwhite 5') == 'Kindle', 'a KOReader device is a Kindle unless its model says otherwise')
 check(D.brandOf('kindle', 'Kobo Clara 2e') == 'Kobo' and D.brandOf('kindle', 'PocketBook 740') == 'PocketBook'

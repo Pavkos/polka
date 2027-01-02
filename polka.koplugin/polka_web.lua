@@ -657,7 +657,9 @@ function Web.tap()
         Web.refreshRow()
         return
     end
-    Web.start(readerUI() ~= nil)
+    local ui = readerUI()
+    if ui then pcall(require("polka_places").ask, ui) end
+    Web.start(ui ~= nil)
 end
 
 -- Requests of the card (in the background) -----------------------------------------
