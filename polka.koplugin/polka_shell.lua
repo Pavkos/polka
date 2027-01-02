@@ -37,6 +37,7 @@ local Shell = InputContainer:extend{
     name = "polka_shell",
     covers_fullscreen = true,
     tab = "home",
+    back = nil, -- the book that the page on screen was asked from
     plugin = nil,
 }
 
@@ -474,12 +475,20 @@ function Shell:closePage()
     if not self.page then return end
     self:leaveView()
     self:popPage()
+    local book = not self.page and self.back
+    if book then -- the page was asked for from an open book: back to it
+        self.back = nil
+        if util.fileExists(book) then
+            if G_reader_settings:isTrue("file_ask_to_open") then self:refresh("ui") end -- (the answer may be «no»)
+            return self:openBook(book)
+        end
+    end
     self:refresh("ui")
 end
 
 function Shell:closePages()
     if self.page then self:leaveView() end
-    self.pages, self.page = {}, nil
+    self.pages, self.page, self.back = {}, nil, nil
 end
 
 function Shell:switchTab(id)

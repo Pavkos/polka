@@ -56,6 +56,17 @@ check(K.power.on and K.power.fl_intensity == 13, 'and back to the same')
 panel:change(panel.Light, 99)
 check(K.power.fl_intensity == 24, 'not beyond the last step')
 
+-- «−» and «+»: every level of a Kindle; of a hundred, every one in the dark and every fifth in the light.
+local function walk(max, from, by, n)
+    local what, out = { level = function() return from end, max = function() return max end }, {}
+    for i = 1, n do from = Panel.beside(what, by); out[i] = from end
+    return table.concat(out, ' ')
+end
+check(walk(24, 10, 1, 3) == '11 12 13' and walk(24, 3, -1, 3) == '2 1 0', 'a Kindle')
+check(walk(100, 8, 1, 5) == '9 10 15 20 25', 'up of a hundred: ' .. walk(100, 8, 1, 5))
+check(walk(100, 23, -1, 6) == '20 15 10 9 8 7', 'and down: ' .. walk(100, 23, -1, 6))
+check(walk(100, 99, 1, 1) == '100' and walk(100, 1, -1, 1) == '0', 'to both ends')
+
 -- A drag: the light follows the finger at once, the picture some times a second.
 K.scheduled, K.power.did = {}, {}
 local start = at(1, 1)
@@ -108,7 +119,7 @@ check(opened[2] == 'menu', "KOReader's own menu is still there")
 web.paired = false
 panel = Panel.show{ shell = shell }
 K.tap(panel, 'Подключить'); K.run()
-check(opened[3] == 'site', 'a reader without a card is led to it')
+check(opened[3] == 'connect', 'a reader without a card is led to it')
 web.paired = true
 
 -- Over a book ------------------------------------------------------------------------------------

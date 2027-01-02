@@ -45,6 +45,7 @@ local Polka = WidgetContainer:extend{
 -- Survive across FileManager/ReaderUI instances.
 local state = {
     pending_tab = nil,       -- tab to open once the file manager is back
+    pending_back = nil,      -- the book it was asked from, when the tab is a page that leads back to it
     simpleui_prompted = false,
     pending_jump = nil,      -- { file, page, pos0 }: a quote to show once its book is open
 }
@@ -124,10 +125,10 @@ function Polka:init()
         if not state.pending_tab then return end
     end
 
-    local tab = state.pending_tab
-    state.pending_tab = nil
+    local tab, back = state.pending_tab, state.pending_back
+    state.pending_tab, state.pending_back = nil, nil
     if tab or G_reader_settings:nilOrTrue("polka_autostart") then
-        UIManager:nextTick(function() self:showShell(tab) end)
+        UIManager:nextTick(function() self:showShell(tab, back) end)
     end
 end
 
@@ -307,10 +308,11 @@ function Polka:onSetDimensions()
     end
 end
 
-function Polka:showShell(tab)
+-- `back`: the book that the page `tab` was asked from; closing the page opens it again.
+function Polka:showShell(tab, back)
     local FileManager = require("apps/filemanager/filemanager")
     if Shell.current and Shell.current.shown then
-        if tab and Shell.current.tab ~= tab then
+        if tab and (Shell.current.tab ~= tab or Shell.current.page) then
             Shell.current:switchTab(tab)
         end
         return
@@ -318,7 +320,7 @@ function Polka:showShell(tab)
     if FileManager.instance ~= self.ui then
         return -- this file manager is already gone
     end
-    local ok, shell_or_err = pcall(Shell.new, Shell, { plugin = self, tab = tab or "home" })
+    local ok, shell_or_err = pcall(Shell.new, Shell, { plugin = self, tab = tab or "home", back = back })
     if not ok then
         logger.err("Polka: cannot open the shell:", shell_or_err)
         UIManager:show(InfoMessage:new{ text = "Полка не смогла открыться:\n" .. tostring(shell_or_err) })
@@ -331,6 +333,7 @@ function Polka:onPolkaShow(tab)
     tab = tab or "home"
     if self.ui.document then
         state.pending_tab = tab
+        state.pending_back = Shell.PAGES[tab] and self.ui.document.file or nil
         self.ui:onHome() -- closes the book; the file manager comes back and we show up on top
     else
         UIManager:nextTick(function() self:showShell(tab) end)

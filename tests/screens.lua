@@ -51,8 +51,8 @@ K.settings = { polka_root = '/books' }
 K.install{}
 local paired = true
 package.loaded.polka_web = { configured = function() return paired end, online = function() return true end, card = function() return 2 end, tap = function() end, host = function() return 'polka.example.org' end, server = function() return 'https://polka.example.org' end,
-    summary = function() return 'Не получилось вчера в 05:03: нет связи с сайтом · данные от 31 дек в 23:10' end, koreader = function() return '2026.07' end, VERSION = '1.17.0', cfg = {} }
-package.loaded.polka_update = { available = function() end, current = function() return '1.17.0' end, short = function(v) return (v:gsub('%.0$', '')) end, hint = 'Проверено сегодня' }
+    summary = function() return 'Не получилось вчера в 05:03: нет связи с сайтом · данные от 31 дек в 23:10' end, koreader = function() return '2026.07' end, VERSION = '1.18.0', cfg = {} }
+package.loaded.polka_update = { available = function() end, current = function() return '1.18.0' end, short = function(v) return (v:gsub('%.0$', '')) end, hint = 'Проверено сегодня' }
 package.loaded.polka_launcher = { possible = function() return true end, installed = function() return false end }
 package.loaded.polka_wifi = {}
 package.loaded.version = { getShortVersion = function() return 'v2026.07' end }
@@ -197,4 +197,29 @@ for _, s in ipairs(SCREENS) do
         K.scheduled = {}
     end
 end
+
+-- A page asked for from an open book leads back to it; a section chosen meanwhile does not.
+local util, there, read = require('util'), true, nil
+util.fileExists = function(p) return there and p == '/books/Классика/Анна.epub' end
+local function from_book()
+    read = nil
+    local shell = Shell:new{ tab = 'settings', back = '/books/Классика/Анна.epub', plugin = {} }
+    shell.shown = true
+    function shell:openBook(p) read = p end
+    return shell
+end
+local shell = from_book()
+check(shell.page.id == 'settings', 'the page is on screen')
+shell:openPage('set_screen'); shell:closePage()
+check(not read and shell.page.id == 'settings', 'from a page under it: to that page')
+shell:closePage()
+check(read == '/books/Классика/Анна.epub' and not shell.back, 'and from there to the book')
+shell = from_book()
+shell:switchTab('library')
+shell:openPage('settings'); shell:closePage()
+check(not read and shell.tab == 'library' and not shell.page, 'the library was chosen: the library it is')
+there = false
+shell = from_book()
+shell:closePage()
+check(not read and shell.tab == 'home' and not shell.page, 'the book is gone: «Главная»')
 print('screens: ' .. checks .. ' checks passed')

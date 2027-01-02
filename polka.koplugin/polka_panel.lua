@@ -85,6 +85,16 @@ end
 
 Panel.Light, Panel.Warmth = Light, Warmth
 
+-- «−» and «+». A Kindle has 24 levels, and it goes one by one. Others have a hundred: one by one too where it is
+-- dark and each of them is seen, by five further on.
+function Panel.beside(what, by)
+    local n, max = what.level(), what.max()
+    if max <= 30 then return n + by end
+    local dark, five = math.floor(max / 10), math.floor(max / 20)
+    if by > 0 then return n < dark and n + 1 or (math.floor(n / five) + 1) * five end
+    return n <= dark and n - 1 or (math.ceil(n / five) - 1) * five
+end
+
 -- Opening -----------------------------------------------------------------------------------
 
 --- o: { reader = … } over an open book, { shell = … } over a screen of Polka.
@@ -160,7 +170,7 @@ function Panel:slider(W, M, o)
         local icon = UI.glyph(name, 26)
         local rest, over = side - icon:getSize().w, math.floor((h - icon:getSize().h) / 2)
         return UI.tap(UI.pad(icon, { left = by > 0 and rest or M, right = by < 0 and rest or M, top = over, bottom = h - icon:getSize().h - over }),
-            function() self:change(o.what, o.what.level() + by) end)
+            function() self:change(o.what, Panel.beside(o.what, by)) end)
     end
     local w = cw - 2 * side
     local line = track(w, h, o.what.level(), o.what.max(), o.pale)
@@ -339,7 +349,7 @@ end
 function Panel:sync()
     local Web = require("polka_web")
     if not Web.configured() then
-        return self:leave(function() self:openPage("site") end)
+        return self:leave(function() self:openPage("connect") end)
     end
     if Web.pid then return end
     local function go()
