@@ -34,8 +34,9 @@ function Home.progressLine(rec, remote)
     return left and text .. " · осталось " .. UI.timeLeft(left) or text
 end
 
+-- What stands on the cover, and the part that is read.
 local function share(rec, remote)
-    if rec.status == "complete" then return nil, 1 end
+    if rec.status == "complete" then return UI.percent(1, true), 1 end
     if remote then return UI.percent(remote.percent), remote.percent end
     local p = tonumber(rec.percent) or 0
     return p > 0 and UI.percent(p) or nil, p

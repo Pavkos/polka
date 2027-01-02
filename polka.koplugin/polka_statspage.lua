@@ -185,6 +185,7 @@ local function challengeText(ch)
     if ch.binary then return string.format("осталось %d %s", ch.days_left, UI.plural(ch.days_left, "день", "дня", "дней")) end
     if ch.unit == "time" then return UI.duration(ch.value) .. " из " .. UI.duration(ch.target) end
     local text = string.format("%d из %d", floor(ch.value), floor(ch.target))
+    if ch.unit == "pages" then return text .. " стр." end
     return ch.days and text .. " " .. UI.plural(ch.target, "дня", "дней", "дней") or text
 end
 
